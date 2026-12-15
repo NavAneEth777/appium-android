@@ -1,0 +1,84 @@
+name: THROWAWAY adb shell argv round trip
+
+# Do not merge. Verifies on Windows, Linux and macOS runners what the host adb binary sends
+# to the device for ADB#shell() once shell arguments are quoted by default.
+# The change under test is applied at runtime from .github/throwaway/adb-quote-args.patch.
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/throwaway-adb-argv.yml', '.github/throwaway/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  argv-roundtrip:
+    name: argv round trip (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Apply the change under test
+        shell: bash
+        run: git apply .github/throwaway/adb-quote-args.patch
+      - uses: ./.github/actions/setup-build
+        with:
+          node-version: lts/*
+      - name: Download platform-tools (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in macOS) p=darwin;; *) p=linux;; esac
+          curl -fsSL -o "$RUNNER_TEMP/pt.zip" "https://dl.google.com/android/repository/platform-tools-latest-$p.zip"
+          unzip -q "$RUNNER_TEMP/pt.zip" -d "$RUNNER_TEMP"
+          echo "ADB_BIN=$RUNNER_TEMP/platform-tools/adb" >> "$GITHUB_ENV"
+      - name: Download platform-tools (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip' -OutFile "$env:RUNNER_TEMP\pt.zip"
+          Expand-Archive -Path "$env:RUNNER_TEMP\pt.zip" -DestinationPath $env:RUNNER_TEMP
+          "ADB_BIN=$env:RUNNER_TEMP\platform-tools\adb.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "POSIX_SH=C:\Program Files\Git\bin\sh.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: adb version
+        shell: bash
+        run: '"$ADB_BIN" version'
+      - name: Round trip through the real adb binary and a fake adb server
+        shell: bash
+        run: node .github/throwaway/argv-roundtrip.mjs .
+
+  unit-tests-windows:
+    name: unit tests on Windows (patched=${{ matrix.patched }})
+    strategy:
+      fail-fast: false
+      matrix:
+        patched: [false, true]
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - name: Apply the change under test
+        if: matrix.patched
+        shell: bash
+        run: git apply .github/throwaway/adb-quote-args.patch
+      - uses: ./.github/actions/setup-build
+        with:
+          node-version: lts/*
+      - name: Unit tests
+        shell: bash
+        run: |
+          status=0
+          for p in adb driver-lib settings; do
+            echo "::group::$p"
+            (cd "packages/$p" && npm test 2>&1 | grep -E "^ℹ (tests|pass|fail|skipped)|^\s*✖" | head -40) || status=1
+            echo "::endgroup::"
+          done
+          exit 0

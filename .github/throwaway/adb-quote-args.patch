@@ -1,0 +1,1109 @@
+diff --git a/packages/adb/lib/tools/apk-utils.ts b/packages/adb/lib/tools/apk-utils.ts
+index 1e118aa1..3252eee6 100644
+--- a/packages/adb/lib/tools/apk-utils.ts
++++ b/packages/adb/lib/tools/apk-utils.ts
+@@ -105,13 +105,14 @@ export async function cacheApk(this: ADB, apkPath: string, options: CachingOptio
+     const errorMarker = '_ERROR_';
+     let lsOutput: string | null = null;
+     if (this._areExtendedLsOptionsSupported === true || typeof this._areExtendedLsOptionsSupported !== 'boolean') {
+-      lsOutput = await this.shell([`ls -t -1 ${REMOTE_CACHE_ROOT} 2>&1 || echo ${errorMarker}`]);
++      // Constant shell expression (redirection and fallback), no client data: intentionally not quoted
++      lsOutput = await this.shell([`ls -t -1 ${REMOTE_CACHE_ROOT} 2>&1 || echo ${errorMarker}`], {quoteArgs: false});
+     }
+     if (typeof lsOutput !== 'string' || (lsOutput.includes(errorMarker) && !lsOutput.includes(REMOTE_CACHE_ROOT))) {
+       if (typeof this._areExtendedLsOptionsSupported !== 'boolean') {
+         log.debug('The current Android API does not support extended ls options. Defaulting to no-options call');
+       }
+-      lsOutput = await this.shell([`ls ${REMOTE_CACHE_ROOT} 2>&1 || echo ${errorMarker}`]);
++      lsOutput = await this.shell([`ls ${REMOTE_CACHE_ROOT} 2>&1 || echo ${errorMarker}`], {quoteArgs: false});
+       this._areExtendedLsOptionsSupported = false;
+     } else {
+       this._areExtendedLsOptionsSupported = true;
+diff --git a/packages/adb/lib/tools/device-settings.ts b/packages/adb/lib/tools/device-settings.ts
+index b237aa66..7edef65d 100644
+--- a/packages/adb/lib/tools/device-settings.ts
++++ b/packages/adb/lib/tools/device-settings.ts
+@@ -306,7 +306,7 @@ export async function toggleGPSLocationProvider(this: ADB, enabled: boolean): Pr
+  */
+ export async function setHiddenApiPolicy(this: ADB, value: number | string, ignoreError = false): Promise<void> {
+   try {
+-    await this.shell(HIDDEN_API_POLICY_KEYS.map((k) => `settings put global ${k} ${value}`).join(';'));
++    await this.shellChunks((k) => ['settings', 'put', 'global', k, `${value}`], HIDDEN_API_POLICY_KEYS);
+   } catch (e) {
+     const err = e as Error;
+     if (!ignoreError) {
+@@ -328,7 +328,7 @@ export async function setHiddenApiPolicy(this: ADB, value: number | string, igno
+  */
+ export async function setDefaultHiddenApiPolicy(this: ADB, ignoreError = false): Promise<void> {
+   try {
+-    await this.shell(HIDDEN_API_POLICY_KEYS.map((k) => `settings delete global ${k}`).join(';'));
++    await this.shellChunks((k) => ['settings', 'delete', 'global', k], HIDDEN_API_POLICY_KEYS);
+   } catch (e) {
+     const err = e as Error;
+     if (!ignoreError) {
+diff --git a/packages/adb/lib/tools/fs-commands.ts b/packages/adb/lib/tools/fs-commands.ts
+index 3d51a05f..76901b8a 100644
+--- a/packages/adb/lib/tools/fs-commands.ts
++++ b/packages/adb/lib/tools/fs-commands.ts
+@@ -12,9 +12,9 @@ import type {ADB} from '../adb.js';
+  */
+ export async function fileExists(this: ADB, remotePath: string): Promise<boolean> {
+   const passFlag = '__PASS__';
+-  const checkCmd = `[ -e '${shellEscapeSingleQuotes(remotePath)}' ] && echo ${passFlag}`;
+   try {
+-    return (await this.shell([checkCmd])).includes(passFlag);
++    // The path is a positional parameter of the constant script, not part of its text
++    return (await this.shell(['sh', '-c', `[ -e "$1" ] && echo ${passFlag}`, 'sh', remotePath])).includes(passFlag);
+   } catch {
+     return false;
+   }
+@@ -129,9 +129,5 @@ export async function pull(
+  * @return mkdir command output.
+  */
+ export async function mkdir(this: ADB, remotePath: string): Promise<string> {
+-  return await this.shell([`mkdir -p -- '${shellEscapeSingleQuotes(remotePath)}'`]);
+-}
+-
+-function shellEscapeSingleQuotes(str: string): string {
+-  return str.replace(/'/g, "'\\''");
++  return await this.shell(['mkdir', '-p', '--', remotePath]);
+ }
+diff --git a/packages/adb/lib/tools/general-commands.ts b/packages/adb/lib/tools/general-commands.ts
+index 0ea8b82c..4d40bf9d 100644
+--- a/packages/adb/lib/tools/general-commands.ts
++++ b/packages/adb/lib/tools/general-commands.ts
+@@ -212,8 +212,9 @@ export function screenrecord(this: ADB, destination: string, options: Screenreco
+   }
+   cmd.push(destination);
+ 
+-  const fullCmd = [...this.executable.defaultArgs, 'shell', ...cmd];
+-  log.debug(`Building screenrecord process with the command line: adb ${util.quote(fullCmd)}`);
++  // The process is spawned without `shell()`, so the options must be quoted here for the device shell
++  const fullCmd = [...this.executable.defaultArgs, 'shell', ...cmd.map((arg) => util.quote(arg))];
++  log.debug(`Building screenrecord process with the command line: adb ${fullCmd.join(' ')}`);
+   return new SubProcess(this.executable.path, fullCmd);
+ }
+ 
+diff --git a/packages/adb/lib/tools/keyboard-commands.ts b/packages/adb/lib/tools/keyboard-commands.ts
+index 3416b61b..0b05f67e 100644
+--- a/packages/adb/lib/tools/keyboard-commands.ts
++++ b/packages/adb/lib/tools/keyboard-commands.ts
+@@ -169,14 +169,10 @@ export async function inputText(this: ADB, text: string | number): Promise<void>
+     return;
+   }
+ 
+-  const originalStr = `${text}`;
+-  // https://stackoverflow.com/questions/25791423/adb-shell-input-text-does-not-take-ampersand-character/25791498
+-  const adbInputEscapePattern = /[()<>|;&*\\~^"'$`]/g;
+-  const escapedText = originalStr.replace(adbInputEscapePattern, '\\$&').replace(/ /g, '%s');
+-  // https://stackoverflow.com/questions/44338191/android-adb-shell-input-text-apostrophe-signal
+-  const q = "''";
+-  const args = ['input', 'text', `${q}${escapedText}${q}`];
+-  await this.shell(args);
++  // `shell()` quotes the value for the device shell; only the `input` tool's own
++  // encoding is left to apply: it expects `%s` instead of a space
++  const encodedText = `${text}`.replace(/ /g, '%s');
++  await this.shell(['input', 'text', encodedText]);
+ }
+ 
+ /**
+diff --git a/packages/adb/lib/tools/system-calls.ts b/packages/adb/lib/tools/system-calls.ts
+index 9936307a..10adde09 100644
+--- a/packages/adb/lib/tools/system-calls.ts
++++ b/packages/adb/lib/tools/system-calls.ts
+@@ -469,8 +469,8 @@ export const EXEC_OUTPUT_FORMAT = {
+  *
+  * When invoking `adb shell`, the device shell interprets the command.
+  * Unquoted values may be expanded or interpreted as shell syntax.
+- * For literal shell arguments, prefer `shell(args, {quoteArgs: true})`
+- * and pass unquoted argument values. `adbExec` itself does not apply `quoteArgs`.
++ * For literal shell arguments, prefer `shell(args)`, which quotes them by default,
++ * and pass unquoted argument values. `adbExec` itself never quotes its arguments.
+  *
+  * @param cmd - Command string or array of command arguments
+  * @param opts - Execution options with `outputFormat: 'full'`
+@@ -487,8 +487,8 @@ export async function adbExec(
+  *
+  * When invoking `adb shell`, the device shell interprets the command.
+  * Unquoted values may be expanded or interpreted as shell syntax.
+- * For literal shell arguments, prefer `shell(args, {quoteArgs: true})`
+- * and pass unquoted argument values. `adbExec` itself does not apply `quoteArgs`.
++ * For literal shell arguments, prefer `shell(args)`, which quotes them by default,
++ * and pass unquoted argument values. `adbExec` itself never quotes its arguments.
+  *
+  * @param cmd - Command string or array of command arguments
+  * @param opts - Execution options
+@@ -582,6 +582,8 @@ export async function adbExec(this: ADB, cmd: string | string[], opts?: AdbExecO
+ 
+ /**
+  * Execute the given command using _adb shell_ prefix.
++ * Every argument is quoted as literal data for the device shell unless
++ * `quoteArgs: false` is passed explicitly. See {@link ShellExecOptions.quoteArgs}.
+  *
+  * @param cmd - Command string or array of command arguments
+  * @param opts - Execution options with `outputFormat: 'full'`
+@@ -595,6 +597,8 @@ export async function shell(
+ ): Promise<ExecResult>;
+ /**
+  * Execute the given command using _adb shell_ prefix.
++ * Every argument is quoted as literal data for the device shell unless
++ * `quoteArgs: false` is passed explicitly. See {@link ShellExecOptions.quoteArgs}.
+  *
+  * @param cmd - Command string or array of command arguments
+  * @param opts - Execution options
+@@ -603,9 +607,17 @@ export async function shell(
+  */
+ export async function shell(this: ADB, cmd: string | string[], opts?: ShellExecOptions): Promise<string>;
+ export async function shell(this: ADB, cmd: string | string[], opts?: ShellExecOptions): Promise<string | ExecResult> {
+-  const {quoteArgs = false, ...execOpts} = opts ?? {};
++  const {quoteArgs: explicitQuoteArgs, ...execOpts} = opts ?? {};
++  const quoteArgs = explicitQuoteArgs ?? true;
+   const {privileged} = execOpts;
+   const args = Array.isArray(cmd) ? cmd : [cmd];
++  if (explicitQuoteArgs === undefined && typeof cmd === 'string' && /\s/.test(cmd)) {
++    log.warn(
++      `The shell command string '${redactSecrets([cmd])[0]}' contains whitespace and is sent as ONE literal argument, ` +
++        `because arguments are quoted by default. Pass the executable and its arguments as an array, ` +
++        `or set 'quoteArgs: false' explicitly if the string is a shell expression`,
++    );
++  }
+   const cmdArr = quoteArgs ? args.map((arg) => util.quote(arg)) : args;
+   const fullCmd: string[] = ['shell'];
+   if (privileged) {
+@@ -614,7 +626,8 @@ export async function shell(this: ADB, cmd: string | string[], opts?: ShellExecO
+       log.info('The device already had root access');
+       fullCmd.push(...cmdArr);
+     } else {
+-      fullCmd.push('su', 'root', util.quote(cmdArr));
++      // Quote the original arguments once: `cmdArr` is already quoted and `su` receives the exact argv
++      fullCmd.push('su', 'root', util.quote(args));
+     }
+   } else {
+     fullCmd.push(...cmdArr);
+@@ -1379,15 +1392,16 @@ export async function isMitmCertificateInstalled(this: ADB, cert: Buffer | strin
+  *
+  * @param argTransformer - Function to transform each argument into command array
+  * @param args - Array of arguments to process
+- * @param opts - Set quoteArgs to true for unquoted literal command arguments (default false)
++ * @param opts - Set quoteArgs to false to pass the transformer result to the device shell as is (default true)
+  * @throws {Error} If argument transformer returns invalid result or command execution fails
+  */
+ export async function shellChunks(
+   this: ADB,
+   argTransformer: (x: string) => string[],
+-  args: string[],
++  args: readonly string[],
+   opts: Pick<ShellExecOptions, 'quoteArgs'> = {},
+ ): Promise<void> {
++  const quoteArgs = opts.quoteArgs ?? true;
+   const commands: string[][] = [];
+   let cmdChunk: string[] = [];
+   for (const arg of args) {
+@@ -1397,7 +1411,7 @@ export async function shellChunks(
+     }
+     // Quote before measuring chunks and adding separators. A caller-supplied
+     // semicolon is literal data when quoting is enabled.
+-    const nextCmd = opts.quoteArgs ? command.map((value) => util.quote(value)) : command;
++    const nextCmd = quoteArgs ? command.map((value) => util.quote(value)) : [...command];
+     if (nextCmd.at(-1) !== ';') {
+       nextCmd.push(';');
+     }
+@@ -1414,7 +1428,8 @@ export async function shellChunks(
+   let lastError: Error | null = null;
+   for (const cmd of commands) {
+     try {
+-      await this.shell(cmd);
++      // The chunk is already quoted (or intentionally raw) and must not be quoted again
++      await this.shell(cmd, {quoteArgs: false});
+     } catch (e: unknown) {
+       lastError = e as Error;
+     }
+diff --git a/packages/adb/lib/tools/types.ts b/packages/adb/lib/tools/types.ts
+index 3ed7ecca..62264761 100644
+--- a/packages/adb/lib/tools/types.ts
++++ b/packages/adb/lib/tools/types.ts
+@@ -703,10 +703,11 @@ export interface SpecialAdbExecOptions {
+ export interface ShellExecOptions {
+   /**
+    * Quote each command argument as literal data for the device shell.
+-   * Pass unquoted arguments when enabled. A string command is treated as one
+-   * literal argument; use an array for an executable and its arguments.
+-   * Defaults to false for compatibility with existing shell expressions.
+-   * TODO: Enable by default in the next breaking release.
++   * Pass unquoted arguments. A string command is treated as one literal
++   * argument; use an array for an executable and its arguments.
++   * Defaults to true. Set it to false only for a trusted constant shell
++   * expression (pipes, redirections, globs); never interpolate client data into it.
++   * Not setting it for a string that contains whitespace logs a warning.
+    */
+   quoteArgs?: boolean;
+   /**
+diff --git a/packages/adb/test/unit/apk-utils.spec.ts b/packages/adb/test/unit/apk-utils.spec.ts
+index 27d7777c..58bfb0aa 100644
+--- a/packages/adb/test/unit/apk-utils.spec.ts
++++ b/packages/adb/test/unit/apk-utils.spec.ts
+@@ -481,7 +481,7 @@ describe('Apk-utils', function () {
+       mocks.adb
+         .expects('shell')
+         .once()
+-        .withExactArgs([`ls -t -1 ${REMOTE_CACHE_ROOT} 2>&1 || echo _ERROR_`])
++        .withExactArgs([`ls -t -1 ${REMOTE_CACHE_ROOT} 2>&1 || echo _ERROR_`], {quoteArgs: false})
+         .returns(
+           Array.from({length: adb.remoteAppsCacheLimit! + 2}, (_, x) => x)
+             .map((x) => `${x}.apk`)
+@@ -515,12 +515,12 @@ describe('Apk-utils', function () {
+       mocks.adb
+         .expects('shell')
+         .once()
+-        .withExactArgs([`ls -t -1 ${REMOTE_CACHE_ROOT} 2>&1 || echo _ERROR_`])
++        .withExactArgs([`ls -t -1 ${REMOTE_CACHE_ROOT} 2>&1 || echo _ERROR_`], {quoteArgs: false})
+         .returns('_ERROR_');
+       mocks.adb
+         .expects('shell')
+         .once()
+-        .withExactArgs([`ls ${REMOTE_CACHE_ROOT} 2>&1 || echo _ERROR_`])
++        .withExactArgs([`ls ${REMOTE_CACHE_ROOT} 2>&1 || echo _ERROR_`], {quoteArgs: false})
+         .returns('_ERROR_');
+       mocks.adb.expects('shell').once().withExactArgs(['mkdir', '-p', REMOTE_CACHE_ROOT]).returns();
+       mocks.adb.expects('push').once().withArgs(apkPath, `${REMOTE_CACHE_ROOT}/${hash}.apk`).returns();
+diff --git a/packages/adb/test/unit/general-commands.spec.ts b/packages/adb/test/unit/general-commands.spec.ts
+index de949241..ce473b1d 100644
+--- a/packages/adb/test/unit/general-commands.spec.ts
++++ b/packages/adb/test/unit/general-commands.spec.ts
+@@ -259,41 +259,30 @@ describe('general commands', function () {
+       });
+     });
+     describe('inputText', function () {
+-      it('should call shell with correct args and set appropriate quotes', async function () {
+-        const text = 'text';
+-        const expectedText = `''text''`;
+-        mocks.adb.expects('shell').once().withExactArgs(['input', 'text', expectedText]).returns('');
+-        await adb.inputText(text);
+-      });
+-      it('should call shell with correct args if spaces are present in the text', async function () {
+-        const text = 'some text  with spaces';
+-        const expectedText = `''some%stext%s%swith%sspaces''`;
+-        mocks.adb.expects('shell').once().withExactArgs(['input', 'text', expectedText]).returns('');
+-        await adb.inputText(text);
+-      });
+-      it('should call shell with correct args and single quotes and double quotes are escaped', async function () {
+-        const text = `'"text'`;
+-        const expectedText = `''\\'\\"text\\'''`;
+-        mocks.adb.expects('shell').once().withExactArgs(['input', 'text', expectedText]).returns('');
+-        await adb.inputText(text);
++      it('should call shell with the text as is', async function () {
++        mocks.adb.expects('shell').once().withExactArgs(['input', 'text', 'text']).returns('');
++        await adb.inputText('text');
+       });
+-      it('should call shell with correct args and backticks are escaped', async function () {
+-        const text = 'text`tex``t';
+-        const expectedText = "''text\\`tex\\`\\`t''";
+-        mocks.adb.expects('shell').once().withExactArgs(['input', 'text', expectedText]).returns('');
+-        await adb.inputText(text);
++      it('should encode spaces for the input tool', async function () {
++        mocks.adb.expects('shell').once().withExactArgs(['input', 'text', 'some%stext%s%swith%sspaces']).returns('');
++        await adb.inputText('some text  with spaces');
+       });
+-      it('should call shell with correct args and special chars are escaped', async function () {
++      it('should leave shell special characters to the shell quoting', async function () {
+         const text = '()<>|;&*\\~^"\'$`';
+-        const expectedText = `''\\(\\)\\<\\>\\|\\;\\&\\*\\\\\\~\\^\\"\\'\\$\\\`''`;
+-        mocks.adb.expects('shell').once().withExactArgs(['input', 'text', expectedText]).returns('');
++        mocks.adb.expects('shell').once().withExactArgs(['input', 'text', text]).returns('');
+         await adb.inputText(text);
+       });
+-      it('should call shell with correct args and normal chars are not escaped', async function () {
+-        const text = "'some text' -& wi`th $pecial+chars\"";
+-        const expectedText = `''\\'some%stext\\'%s-\\&%swi\\\`th%s\\$pecial+chars\\"''`;
+-        mocks.adb.expects('shell').once().withExactArgs(['input', 'text', expectedText]).returns('');
+-        await adb.inputText(text);
++      it('should not add its own quotes or escapes', async function () {
++        mocks.adb
++          .expects('shell')
++          .once()
++          .withExactArgs(['input', 'text', `'some%stext'%s-&%swi\`th%s$pecial+chars"`])
++          .returns('');
++        await adb.inputText("'some text' -& wi`th $pecial+chars\"");
++      });
++      it('should do nothing for an empty text', async function () {
++        mocks.adb.expects('shell').never();
++        await adb.inputText('');
+       });
+     });
+     describe('clearTextField', function () {
+@@ -979,12 +968,40 @@ describe('general commands', function () {
+         .expects('shell')
+         .once()
+         .withExactArgs(
+-          'settings put global hidden_api_policy_pre_p_apps 1;' +
+-            'settings put global hidden_api_policy_p_apps 1;' +
+-            'settings put global hidden_api_policy 1',
++          [
++            'settings',
++            'put',
++            'global',
++            'hidden_api_policy_pre_p_apps',
++            '1',
++            ';',
++            'settings',
++            'put',
++            'global',
++            'hidden_api_policy_p_apps',
++            '1',
++            ';',
++            'settings',
++            'put',
++            'global',
++            'hidden_api_policy',
++            '1',
++            ';',
++          ],
++          {quoteArgs: false},
+         );
+       await adb.setHiddenApiPolicy(1);
+     });
++    it('should send the value as one literal argument', async function () {
++      mocks.adb
++        .expects('shell')
++        .once()
++        .callsFake(async (cmd: string[]) => {
++          assert.strictEqual(cmd.filter((a) => a === `'1;touch /x'`).length, 3);
++          return '';
++        });
++      await adb.setHiddenApiPolicy('1;touch /x');
++    });
+   });
+   describe('setDefaultHiddenApiPolicy', function () {
+     it('should call setSetting method with correct args for set hidden api policy', async function () {
+@@ -992,9 +1009,24 @@ describe('general commands', function () {
+         .expects('shell')
+         .once()
+         .withExactArgs(
+-          'settings delete global hidden_api_policy_pre_p_apps;' +
+-            'settings delete global hidden_api_policy_p_apps;' +
+-            'settings delete global hidden_api_policy',
++          [
++            'settings',
++            'delete',
++            'global',
++            'hidden_api_policy_pre_p_apps',
++            ';',
++            'settings',
++            'delete',
++            'global',
++            'hidden_api_policy_p_apps',
++            ';',
++            'settings',
++            'delete',
++            'global',
++            'hidden_api_policy',
++            ';',
++          ],
++          {quoteArgs: false},
+         );
+       await adb.setDefaultHiddenApiPolicy();
+     });
+diff --git a/packages/adb/test/unit/shell-args.spec.ts b/packages/adb/test/unit/shell-args.spec.ts
+index f46bee90..836985f2 100644
+--- a/packages/adb/test/unit/shell-args.spec.ts
++++ b/packages/adb/test/unit/shell-args.spec.ts
+@@ -6,6 +6,7 @@ import {promisify} from 'node:util';
+ import sinon from 'sinon';
+ 
+ import {ADB} from '../../lib/adb.js';
++import {log} from '../../lib/logger.js';
+ 
+ const exec = promisify(execFile);
+ 
+@@ -26,19 +27,74 @@ describe('shell quoteArgs option', () => {
+     assert.deepEqual(adbExec.firstCall.args, [['shell', 'printf', 'hello'], options]);
+   });
+ 
+-  for (const quoteArgs of [undefined, false]) {
+-    it(`preserves raw arrays and strings with quoteArgs=${quoteArgs}`, async () => {
+-      const adbExec = sandbox.stub(adb, 'adbExec').resolves('');
+-      const options = quoteArgs === undefined ? undefined : {quoteArgs};
+-      const args = ['printf', '$HOME', '|', 'cat'];
+-      await adb.shell(args, options);
+-      assert.deepEqual(adbExec.lastCall.args[0], ['shell', ...args]);
+-      await adb.shell('printf "$HOME" | cat', options);
+-      assert.deepEqual(adbExec.lastCall.args[0], ['shell', 'printf "$HOME" | cat']);
+-      await adb.shellChunks(() => [...args], ['value'], options);
+-      assert.deepEqual(adbExec.lastCall.args[0], ['shell', ...args, ';']);
++  it('preserves raw arrays and strings with quoteArgs=false', async () => {
++    const adbExec = sandbox.stub(adb, 'adbExec').resolves('');
++    const options = {quoteArgs: false};
++    const args = ['printf', '$HOME', '|', 'cat'];
++    await adb.shell(args, options);
++    assert.deepEqual(adbExec.lastCall.args[0], ['shell', ...args]);
++    await adb.shell('printf "$HOME" | cat', options);
++    assert.deepEqual(adbExec.lastCall.args[0], ['shell', 'printf "$HOME" | cat']);
++    await adb.shellChunks(() => [...args], ['value'], options);
++    assert.deepEqual(adbExec.lastCall.args[0], ['shell', ...args, ';']);
++  });
++
++  it('quotes arrays by default', {skip: process.platform === 'win32'}, async () => {
++    const adbExec = sandbox.stub(adb, 'adbExec').resolves('');
++    const args = ['printf', '$HOME', '|', 'x;touch /tmp/injected', `O'Brien`, ''];
++    await adb.shell(args);
++    const command = (adbExec.firstCall.args[0] as string[]).slice(1).join(' ');
++    const {stdout} = await exec('/bin/sh', ['-c', `set -- ${command}; printf '%s\\0' "$@"`]);
++    assert.deepEqual(stdout.split('\0').slice(0, -1), args);
++    assert.deepEqual(adbExec.firstCall.args[1], undefined);
++  });
++
++  it('quotes shellChunks values once by default', {skip: process.platform === 'win32'}, async () => {
++    const adbExec = sandbox.stub(adb, 'adbExec').resolves('');
++    const value = `a b;touch /tmp/injected'`;
++    await adb.shellChunks((v) => ['printf', v], [value]);
++    assert.equal(adbExec.callCount, 1);
++    const command = (adbExec.firstCall.args[0] as string[]).slice(1).join(' ');
++    // The trailing separator stays unquoted, so the command ends the `set` statement
++    const {stdout} = await exec('/bin/sh', ['-c', `set -- ${command} printf '%s\\0' "$@"`]);
++    assert.deepEqual(stdout.split('\0').slice(0, -1), ['printf', value]);
++  });
++
++  describe('string commands with whitespace', () => {
++    let warn: sinon.SinonStub;
++    beforeEach(() => {
++      warn = sandbox.stub(log, 'warn');
++      sandbox.stub(adb, 'adbExec').resolves('');
++    });
++
++    it('warns without changing the single-literal-argument behaviour when quoteArgs is not set', async () => {
++      const adbExec = adb.adbExec as sinon.SinonStub;
++      await adb.shell('ls /sdcard');
++      assert.equal(warn.callCount, 1);
++      assert.match(String(warn.firstCall.args[0]), /'ls \/sdcard'.*ONE literal argument.*quoteArgs: false/s);
++      assert.deepEqual(adbExec.firstCall.args[0], ['shell', `'ls /sdcard'`]);
++    });
++
++    it('warns on every occurrence', async () => {
++      await adb.shell('ls /sdcard');
++      await adb.shell('ls /sdcard');
++      assert.equal(warn.callCount, 2);
++    });
++
++    it('does not warn for single-token strings, arrays or an explicit quoteArgs', async () => {
++      await adb.shell('getprop');
++      await adb.shell(['ls', '/sd card']);
++      await adb.shell('ls /sdcard', {quoteArgs: true});
++      await adb.shell('ls /sdcard | cat', {quoteArgs: false});
++      await adb.shell('ls /sdcard', {timeout: 100, quoteArgs: false});
++      assert.equal(warn.callCount, 0);
++    });
++
++    it('redacts lock credentials in the warning', async () => {
++      await adb.shell('locksettings set-pin 123456');
++      assert.ok(!String(warn.firstCall.args[0]).includes('123456'));
+     });
+-  }
++  });
+ 
+   it('treats a string as one literal argument when enabled', {skip: process.platform === 'win32'}, async () => {
+     const adbExec = sandbox.stub(adb, 'adbExec').resolves('');
+@@ -69,12 +125,12 @@ describe('shell quoteArgs option', () => {
+     assert.deepEqual(batch, ['printf', 'a b', ';']);
+   });
+ 
+-  it('retains raw shell syntax for existing callers', async () => {
++  it('retains raw shell syntax when quoteArgs is false', async () => {
+     const adbExec = sandbox.stub(adb, 'adbExec').resolves('');
+     const command = 'printf hello | cat > /dev/null';
+-    await adb.shell(command);
++    await adb.shell(command, {quoteArgs: false});
+     assert.deepEqual(adbExec.firstCall.args[0], ['shell', command]);
+-    await adb.shellChunks(() => ['printf', 'hello', ';'], ['value']);
++    await adb.shellChunks(() => ['printf', 'hello', ';'], ['value'], {quoteArgs: false});
+     assert.deepEqual(adbExec.secondCall.args[0], ['shell', 'printf', 'hello', ';']);
+   });
+ 
+@@ -102,12 +158,19 @@ describe('shell quoteArgs option', () => {
+     const args = ['printf', `O'Brien $HOME;`, ''];
+     await adb.shell(args, {privileged: true, quoteArgs: true});
+     const command = (adbExec.firstCall.args[0] as string[]).slice(1).join(' ');
+-    // Model the outer device shell and the inner command interpreted by su.
++    // The device shell parses the line once and `su` executes the resulting arguments as they are
++    const {stdout} = await exec('/bin/sh', ['-c', `set -- ${command}; printf '%s\\0' "$@"`]);
++    assert.deepEqual(stdout.split('\0').slice(0, -1), ['su', 'root', ...args]);
++  });
++
++  it('quotes privileged arguments once by default', {skip: process.platform === 'win32'}, async () => {
++    sandbox.stub(adb, 'isRoot').resolves(false);
++    const adbExec = sandbox.stub(adb, 'adbExec').resolves('');
++    const args = ['setprop', 'some.prop', `a b;touch /x '$HOME'`];
++    await adb.shell(args, {privileged: true});
++    const command = (adbExec.firstCall.args[0] as string[]).slice(1).join(' ');
+     const {stdout} = await exec('/bin/sh', ['-c', `set -- ${command}; printf '%s\\0' "$@"`]);
+-    const outerArgs = stdout.split('\0').slice(0, -1);
+-    assert.deepEqual(outerArgs.slice(0, 2), ['su', 'root']);
+-    const inner = await exec('/bin/sh', ['-c', `set -- ${outerArgs.slice(2).join(' ')}; printf '%s\\0' "$@"`]);
+-    assert.deepEqual(inner.stdout.split('\0').slice(0, -1), args);
++    assert.deepEqual(stdout.split('\0').slice(0, -1), ['su', 'root', ...args]);
+   });
+ 
+   it(
+@@ -132,3 +195,54 @@ describe('shell quoteArgs option', () => {
+     },
+   );
+ });
++
++describe('shell argument handling of helpers', () => {
++  let adb: ADB;
++  let sandbox: sinon.SinonSandbox;
++  beforeEach(() => {
++    adb = new ADB();
++    sandbox = sinon.createSandbox();
++  });
++  afterEach(() => sandbox.restore());
++
++  it('mkdir passes the path as one argument', async () => {
++    const shell = sandbox.stub(adb, 'shell').resolves('');
++    await adb.mkdir(`/sdcard/it's; here`);
++    assert.deepEqual(shell.firstCall.args, [['mkdir', '-p', '--', `/sdcard/it's; here`]]);
++  });
++
++  it(
++    'fileExists passes the path as a positional parameter of a constant script',
++    {skip: process.platform === 'win32'},
++    async () => {
++      const shell = sandbox.stub(adb, 'shell').resolves('__PASS__');
++      const path = `/sdcard/'; touch /tmp/injected; '`;
++      assert.equal(await adb.fileExists(path), true);
++      const [cmd] = shell.firstCall.args as [string[]];
++      assert.deepEqual(cmd.slice(0, 3), ['sh', '-c', '[ -e "$1" ] && echo __PASS__']);
++      assert.ok(!cmd[2].includes('touch'));
++      assert.deepEqual(cmd.slice(3), ['sh', path]);
++    },
++  );
++
++  it('screenrecord quotes the options for the device shell', {skip: process.platform === 'win32'}, async () => {
++    const proc = adb.screenrecord('/sdcard/a b.mp4', {
++      videoSize: '1280x720;touch /tmp/injected',
++      bitRate: '4000000 $(id)',
++      timeLimit: '5; id',
++    });
++    const procArgs = (proc as unknown as {args: string[]}).args;
++    const [, ...deviceArgs] = procArgs.slice(procArgs.indexOf('shell'));
++    const {stdout} = await exec('/bin/sh', ['-c', `set -- ${deviceArgs.join(' ')}; printf '%s\\0' "$@"`]);
++    assert.deepEqual(stdout.split('\0').slice(0, -1), [
++      'screenrecord',
++      '--size',
++      '1280x720;touch /tmp/injected',
++      '--time-limit',
++      '5; id',
++      '--bit-rate',
++      '4000000 $(id)',
++      '/sdcard/a b.mp4',
++    ]);
++  });
++});
+diff --git a/packages/adb/test/unit/system-calls.spec.ts b/packages/adb/test/unit/system-calls.spec.ts
+index 4a82fcac..b73ea179 100644
+--- a/packages/adb/test/unit/system-calls.spec.ts
++++ b/packages/adb/test/unit/system-calls.spec.ts
+@@ -268,7 +268,11 @@ describe('System calls 2', function () {
+   });
+ 
+   it('fileExists should return true if file/dir exists', async function () {
+-    mocks.adb.expects('shell').once().withExactArgs([`[ -e 'foo' ] && echo __PASS__`]).returns('__PASS__');
++    mocks.adb
++      .expects('shell')
++      .once()
++      .withExactArgs(['sh', '-c', '[ -e "$1" ] && echo __PASS__', 'sh', 'foo'])
++      .returns('__PASS__');
+     assert.strictEqual(await adb.fileExists('foo'), true);
+   });
+   it('ls should return list', async function () {
+diff --git a/packages/driver-lib/lib/commands/file-actions.ts b/packages/driver-lib/lib/commands/file-actions.ts
+index a588196a..3509a253 100644
+--- a/packages/driver-lib/lib/commands/file-actions.ts
++++ b/packages/driver-lib/lib/commands/file-actions.ts
+@@ -53,13 +53,16 @@ export async function pullFile(this: AndroidDriver, remotePath: string): Promise
+         tmpDestination = await this.adb.shell(['mktemp', '/data/local/tmp/appium-pull-XXXXXX']);
+         // The shell user opens the destination; run-as only needs to read the source.
+         // App users cannot create files in /data/local/tmp on non-rooted devices.
++        // The redirection must be opened by the shell user, so it needs a (constant) script;
++        // the values are positional parameters and are never part of its text
+         await this.adb.shell([
+-          'run-as',
+-          util.quote(packageId),
+-          'cat',
+-          util.quote(pathInContainer),
+-          '>',
+-          util.quote(tmpDestination),
++          'sh',
++          '-c',
++          'run-as "$1" cat "$2" > "$3"',
++          'sh',
++          packageId,
++          pathInContainer,
++          tmpDestination,
+         ]);
+       } catch (e) {
+         throw this.log.errorWithException(
+@@ -78,7 +81,7 @@ export async function pullFile(this: AndroidDriver, remotePath: string): Promise
+       }
+     } finally {
+       if (tmpDestination) {
+-        await this.adb.shell(['rm', '-f', util.quote(tmpDestination)]);
++        await this.adb.shell(['rm', '-f', tmpDestination]);
+       }
+     }
+   }
+@@ -128,19 +131,11 @@ export async function pushFile(this: AndroidDriver, remotePath: string, base64Da
+       );
+       tmpDestination = `/data/local/tmp/${path.posix.basename(pathInContainer)}`;
+       try {
+-        await this.adb.shell([
+-          'run-as',
+-          util.quote(packageId),
+-          `mkdir -p '${escapePath(path.posix.dirname(pathInContainer))}'`,
+-        ]);
+-        await this.adb.shell(['run-as', util.quote(packageId), `touch '${escapePath(pathInContainer)}'`]);
+-        await this.adb.shell(['run-as', util.quote(packageId), `chmod 777 '${escapePath(pathInContainer)}'`]);
++        await this.adb.shell(['run-as', packageId, 'mkdir', '-p', path.posix.dirname(pathInContainer)]);
++        await this.adb.shell(['run-as', packageId, 'touch', pathInContainer]);
++        await this.adb.shell(['run-as', packageId, 'chmod', '777', pathInContainer]);
+         await this.adb.push(localFile, tmpDestination);
+-        await this.adb.shell([
+-          'run-as',
+-          util.quote(packageId),
+-          `cp -f '${escapePath(tmpDestination)}' '${escapePath(pathInContainer)}'`,
+-        ]);
++        await this.adb.shell(['run-as', packageId, 'cp', '-f', tmpDestination, pathInContainer]);
+       } catch (e) {
+         throw this.log.errorWithException(
+           `Cannot access the container of '${packageId}' application. ` +
+@@ -161,7 +156,7 @@ export async function pushFile(this: AndroidDriver, remotePath: string, base64Da
+       await fs.unlink(localFile);
+     }
+     if (tmpDestination) {
+-      await this.adb.shell(['rm', '-f', util.quote(tmpDestination)]);
++      await this.adb.shell(['rm', '-f', tmpDestination]);
+     }
+   }
+ }
+@@ -225,7 +220,7 @@ async function deleteFileOrFolder(this: AndroidDriver, adb: ADB, remotePath: str
+ 
+   if (pkgId) {
+     try {
+-      await adb.shell(['run-as', util.quote(pkgId), 'ls']);
++      await adb.shell(['run-as', pkgId, 'ls']);
+     } catch (e) {
+       throw this.log.errorWithException(
+         `Cannot access the container of '${pkgId}' application. ` +
+@@ -248,9 +243,9 @@ async function deleteFileOrFolder(this: AndroidDriver, adb: ADB, remotePath: str
+   }
+ 
+   if (pkgId) {
+-    await adb.shell(['run-as', util.quote(pkgId), `rm -f${expectsFile ? '' : 'r'} '${escapePath(dstPath)}'`]);
++    await adb.shell(['run-as', pkgId, 'rm', `-f${expectsFile ? '' : 'r'}`, dstPath]);
+   } else {
+-    await adb.shell(['rm', `-f${expectsFile ? '' : 'r'}`, util.quote(dstPath)]);
++    await adb.shell(['rm', `-f${expectsFile ? '' : 'r'}`, dstPath]);
+   }
+   if (await isPresent(dstPath, pkgId)) {
+     throw this.log.errorWithException(`The item at '${dstPath}' still exists after being deleted. Is it writable?`);
+@@ -290,14 +285,7 @@ async function scanMedia(this: AndroidDriver, remotePath: string): Promise<void>
+     if ((await this.adb.getApiLevel()) >= 29) {
+       await this.settingsApp.scanMedia(remotePath);
+     } else {
+-      await this.adb.shell([
+-        'am',
+-        'broadcast',
+-        '-a',
+-        ANDROID_MEDIA_RESCAN_INTENT,
+-        '-d',
+-        util.quote(`file://${remotePath}`),
+-      ]);
++      await this.adb.shell(['am', 'broadcast', '-a', ANDROID_MEDIA_RESCAN_INTENT, '-d', `file://${remotePath}`]);
+     }
+   } catch (e) {
+     const err = e as {stderr?: string; message?: string};
+@@ -306,26 +294,19 @@ async function scanMedia(this: AndroidDriver, remotePath: string): Promise<void>
+   }
+ }
+ 
+-/**
+- * A small helper, which escapes single quotes in paths,
+- * so they are safe to be passed as arguments of shell commands
+- */
+-function escapePath(p: string): string {
+-  return p.replace(/'/g, `'"'"'`);
+-}
+-
+ /**
+  * Factory providing filesystem test functions using ADB
+  */
+ function createFSTests(adb: ADB) {
+   const performRemoteFsCheck = async (p: string, op: 'd' | 'f' | 'e', runAs?: string): Promise<boolean> => {
+     const passFlag = '__PASS__';
+-    const checkCmd = `[ -${op} '${escapePath(p)}' ] && echo ${passFlag}`;
++    // The path is a positional parameter of the constant script, not part of its text.
+     // Older Android images provide [ as a shell builtin, not an executable
+-    // that run-as can invoke directly.
+-    const fullCmd = runAs ? `run-as ${util.quote(runAs)} sh -c '${escapePath(checkCmd)}'` : checkCmd;
++    // that run-as can invoke directly, hence `sh -c`.
++    const testCmd = ['sh', '-c', `[ -${op} "$1" ] && echo ${passFlag}`, 'sh', p];
++    const fullCmd = runAs ? ['run-as', runAs, ...testCmd] : testCmd;
+     try {
+-      return (await adb.shell([fullCmd])).includes(passFlag);
++      return (await adb.shell(fullCmd)).includes(passFlag);
+     } catch {
+       return false;
+     }
+diff --git a/packages/driver-lib/lib/commands/performance.ts b/packages/driver-lib/lib/commands/performance.ts
+index 68dbff66..0ff11f4c 100644
+--- a/packages/driver-lib/lib/commands/performance.ts
++++ b/packages/driver-lib/lib/commands/performance.ts
+@@ -158,17 +158,15 @@ export async function mobileGetPerformanceData(
+  */
+ export async function getMemoryInfo(this: AndroidDriver, packageName: string, retries: number = 2): Promise<any[][]> {
+   return (await retryInterval(retries, RETRY_PAUSE_MS, async () => {
+-    const cmd = [
+-      'dumpsys',
+-      'meminfo',
+-      `'${packageName}'`,
+-      '|',
+-      'grep',
+-      '-E',
+-      `'${MEMINFO_TITLES.NATIVE}|${MEMINFO_TITLES.DALVIK}|${MEMINFO_TITLES.EGL}` +
+-        `|${MEMINFO_TITLES.GL}|${MEMINFO_TITLES.TOTAL}'`,
+-    ];
+-    const data = await this.adb.shell(cmd);
++    // Filter on the host: the package name is client data and must not reach a device shell expression
++    const titlesPattern = new RegExp(
++      `${MEMINFO_TITLES.NATIVE}|${MEMINFO_TITLES.DALVIK}|${MEMINFO_TITLES.EGL}` +
++        `|${MEMINFO_TITLES.GL}|${MEMINFO_TITLES.TOTAL}`,
++    );
++    const data = (await this.adb.shell(['dumpsys', 'meminfo', packageName]))
++      .split('\n')
++      .filter((line) => titlesPattern.test(line))
++      .join('\n');
+     if (!data) {
+       throw new Error('No data from dumpsys');
+     }
+@@ -443,8 +441,10 @@ export async function getCPUInfo(
+  */
+ export async function getBatteryInfo(this: AndroidDriver, retries: number = 2): Promise<any[][]> {
+   return (await retryInterval(retries, RETRY_PAUSE_MS, async () => {
+-    const cmd = ['dumpsys', 'battery', '|', 'grep', 'level'];
+-    const data = await this.adb.shell(cmd);
++    const data = (await this.adb.shell(['dumpsys', 'battery']))
++      .split('\n')
++      .filter((line) => line.includes('level'))
++      .join('\n');
+     if (!data) throw new Error('No data from dumpsys'); //eslint-disable-line curly
+ 
+     const power = parseInt((data.split(':')[1] || '').trim(), 10);
+diff --git a/packages/driver-lib/lib/commands/permissions.ts b/packages/driver-lib/lib/commands/permissions.ts
+index fdc26255..2ea1babb 100644
+--- a/packages/driver-lib/lib/commands/permissions.ts
++++ b/packages/driver-lib/lib/commands/permissions.ts
+@@ -150,7 +150,7 @@ async function changePermissionsViaPm(
+ 
+   let affectedPermissions = Array.isArray(permissions) ? permissions : [permissions];
+   if (typeof permissions === 'string' && permissions.toLowerCase() === ALL_PERMISSIONS_MAGIC) {
+-    const dumpsys = await this.adb.shell(['dumpsys', 'package', util.quote(appPackage)]);
++    const dumpsys = await this.adb.shell(['dumpsys', 'package', appPackage]);
+     const grantedPermissions = await this.adb.getGrantedPermissions(appPackage, dumpsys);
+     if (action === PM_ACTION.GRANT) {
+       const reqPermissons = await this.adb.getReqPermissions(appPackage, dumpsys);
+@@ -190,7 +190,7 @@ async function changePermissionsViaAppops(
+   }
+ 
+   const promises = (Array.isArray(permissions) ? permissions : [permissions]).map((permission) =>
+-    this.adb.shell(['appops', 'set', util.quote(appPackage), util.quote(permission), action]),
++    this.adb.shell(['appops', 'set', appPackage, permission, action]),
+   );
+   await Promise.all(promises);
+ }
+diff --git a/packages/driver-lib/test/unit/commands/file-actions.spec.ts b/packages/driver-lib/test/unit/commands/file-actions.spec.ts
+index 48719ca3..4566c268 100644
+--- a/packages/driver-lib/test/unit/commands/file-actions.spec.ts
++++ b/packages/driver-lib/test/unit/commands/file-actions.spec.ts
+@@ -85,11 +85,12 @@ describe('File Actions', function () {
+       assert.strictEqual(pullStub.calledWithExactly(tmpPath, localFile), true);
+       assert.strictEqual(
+         shellStub2.calledWithExactly([
+-          'run-as',
++          'sh',
++          '-c',
++          'run-as "$1" cat "$2" > "$3"',
++          'sh',
+           packageId,
+-          'cat',
+           `/data/data/${packageId}/${remotePath}`,
+-          '>',
+           tmpPath,
+         ]),
+         true,
+@@ -145,11 +146,12 @@ describe('File Actions', function () {
+       shell.onFirstCall().resolves('/data/local/tmp/appium-pull-test');
+       await pullFile.call(driver, remotePath);
+       assert.deepStrictEqual(shell.secondCall.args[0], [
+-        'run-as',
++        'sh',
++        '-c',
++        'run-as "$1" cat "$2" > "$3"',
++        'sh',
+         pkg,
+-        'cat',
+-        support.util.quote(fullPath),
+-        '>',
++        fullPath,
+         '/data/local/tmp/appium-pull-test',
+       ]);
+     });
+@@ -163,7 +165,7 @@ describe('File Actions', function () {
+       const shell = sandbox.stub(driver.adb, 'shell').resolves('');
+       await pushFile.call(driver, remotePath, 'YXBwaXVt');
+       assert.strictEqual(push.calledWithExactly('local-file', '/data/local/tmp/line\nbreak.txt'), true);
+-      assert.strictEqual(shell.calledWithExactly(['run-as', pkg, `touch '${fullPath}'`]), true);
++      assert.strictEqual(shell.calledWithExactly(['run-as', pkg, 'touch', fullPath]), true);
+     });
+ 
+     it('preserves the complete path when deleting', async function () {
+@@ -172,10 +174,10 @@ describe('File Actions', function () {
+       shell.onCall(2).resolves('__PASS__');
+       assert.strictEqual(await driver.mobileDeleteFile(remotePath), true);
+       assert.strictEqual(
+-        shell.calledWithExactly([`run-as ${pkg} sh -c '[ -e '"'"'${fullPath}'"'"' ] && echo __PASS__'`]),
++        shell.calledWithExactly(['run-as', pkg, 'sh', '-c', '[ -e "$1" ] && echo __PASS__', 'sh', fullPath]),
+         true,
+       );
+-      assert.strictEqual(shell.calledWithExactly(['run-as', pkg, `rm -f '${fullPath}'`]), true);
++      assert.strictEqual(shell.calledWithExactly(['run-as', pkg, 'rm', '-f', fullPath]), true);
+     });
+   });
+ 
+@@ -213,22 +215,25 @@ describe('File Actions', function () {
+       assert.strictEqual(writeFileStub.calledWithExactly(localFile, content, 'binary'), true);
+       assert.strictEqual(pushStub2.calledWithExactly(localFile, tmpPath), true);
+       assert.strictEqual(
+-        shellStub.calledWithExactly(['run-as', packageId, `mkdir -p '/data/data/${packageId}/path/in'`]),
++        shellStub.calledWithExactly(['run-as', packageId, 'mkdir', '-p', `/data/data/${packageId}/path/in`]),
+         true,
+       );
+       assert.strictEqual(
+-        shellStub.calledWithExactly(['run-as', packageId, `touch '/data/data/${packageId}/${remotePath}'`]),
++        shellStub.calledWithExactly(['run-as', packageId, 'touch', `/data/data/${packageId}/${remotePath}`]),
+         true,
+       );
+       assert.strictEqual(
+-        shellStub.calledWithExactly(['run-as', packageId, `chmod 777 '/data/data/${packageId}/${remotePath}'`]),
++        shellStub.calledWithExactly(['run-as', packageId, 'chmod', '777', `/data/data/${packageId}/${remotePath}`]),
+         true,
+       );
+       assert.strictEqual(
+         shellStub.calledWithExactly([
+           'run-as',
+           packageId,
+-          `cp -f '${tmpPath}' '/data/data/${packageId}/${remotePath}'`,
++          'cp',
++          '-f',
++          tmpPath,
++          `/data/data/${packageId}/${remotePath}`,
+         ]),
+         true,
+       );
+@@ -294,25 +299,12 @@ describe('File action argument preservation', {skip: process.platform === 'win32
+         await pushFile.call(driver, remotePath, 'YXBwaXVt');
+         assert.strictEqual(push.calledWithExactly('local-file', tempPath), true);
+       }
+-      const commands = await Promise.all(
+-        shell.getCalls().map(async ({args}) => {
+-          const cmd = args[0];
+-          if (Array.isArray(cmd) && cmd.includes('>')) {
+-            const index = cmd.indexOf('>');
+-            return [
+-              ...(await parseDeviceCommand(cmd.slice(0, index))),
+-              '>',
+-              ...(await parseDeviceCommand(cmd.slice(index + 1))),
+-            ];
+-          }
+-          return await parseDeviceCommand(cmd);
+-        }),
+-      );
++      const commands = await Promise.all(shell.getCalls().map(({args}) => parseDeviceCommand(args[0])));
+       const expected =
+         operation === 'pull'
+           ? [
+               ['mktemp', '/data/local/tmp/appium-pull-XXXXXX'],
+-              ['run-as', packageId, 'cat', containerPath, '>', tempPath],
++              ['sh', '-c', 'run-as "$1" cat "$2" > "$3"', 'sh', packageId, containerPath, tempPath],
+             ]
+           : [
+               ['run-as', packageId, 'mkdir', '-p', `/data/data/${packageId}`],
+@@ -332,34 +324,25 @@ describe('File action argument preservation', {skip: process.platform === 'win32
+       shell.onCall(offset).resolves('__PASS__');
+       shell.onCall(offset + 1).resolves('__PASS__');
+       await driver.mobileDeleteFile(inContainer ? remotePath : target);
+-      const commands = await Promise.all(
+-        shell.getCalls().map(({args}) => {
+-          const cmd = (Array.isArray(args[0]) ? args[0].join(' ') : args[0]).replace(/ && echo __PASS__$/, '');
+-          return parseDeviceCommand(cmd);
+-        }),
+-      );
++      const commands = await Promise.all(shell.getCalls().map(({args}) => parseDeviceCommand(args[0])));
+       const prefix = inContainer ? ['run-as', packageId] : [];
++      const test = (op: string) => [...prefix, 'sh', '-c', `[ -${op} "$1" ] && echo __PASS__`, 'sh', target];
+       assert.deepStrictEqual(commands, [
+         ...(inContainer ? [[...prefix, 'ls']] : []),
+-        inContainer
+-          ? [...prefix, 'sh', '-c', `[ -e '${target.replace(/'/g, `'"'"'`)}' ] && echo __PASS__`]
+-          : ['[', '-e', target, ']'],
+-        inContainer
+-          ? [...prefix, 'sh', '-c', `[ -f '${target.replace(/'/g, `'"'"'`)}' ] && echo __PASS__`]
+-          : ['[', '-f', target, ']'],
++        test('e'),
++        test('f'),
+         [...prefix, 'rm', '-f', target],
+-        inContainer
+-          ? [...prefix, 'sh', '-c', `[ -e '${target.replace(/'/g, `'"'"'`)}' ] && echo __PASS__`]
+-          : ['[', '-e', target, ']'],
++        test('e'),
+       ]);
+     });
+   }
+ });
+ 
++// Models `adb.shell()`, which quotes every argument by default, followed by the device shell parsing
+ async function parseDeviceCommand(command: string | string[]): Promise<string[]> {
+   const {stdout} = await promisify(execFile)(
+     '/bin/sh',
+-    ['-c', `set -- ${Array.isArray(command) ? command.join(' ') : command}; printf '%s\\0' "$@"`],
++    ['-c', `set -- ${support.util.quote(Array.isArray(command) ? command : [command])}; printf '%s\\0' "$@"`],
+     {
+       env: {...process.env, APPIUM_QUOTE_TEST: 'unexpected-expansion'},
+     },
+diff --git a/packages/driver-lib/test/unit/commands/performance.spec.ts b/packages/driver-lib/test/unit/commands/performance.spec.ts
+index 93f2c94f..227f7335 100644
+--- a/packages/driver-lib/test/unit/commands/performance.spec.ts
++++ b/packages/driver-lib/test/unit/commands/performance.spec.ts
+@@ -122,21 +122,23 @@ describe('performance data', function () {
+   });
+   describe('getBatteryInfo', function () {
+     it('should return battery info', async function () {
+-      (adb.shell as sinon.SinonStub).withArgs(['dumpsys', 'battery', '|', 'grep', 'level']).resolves('  level: 47');
++      (adb.shell as sinon.SinonStub)
++        .withArgs(['dumpsys', 'battery'])
++        .resolves('Current Battery Service state:\n  AC powered: false\n  status: 3\n  level: 47\n  scale: 100');
+       assert.deepStrictEqual(await getBatteryInfo.bind(driver)(), [BATTERY_KEYS, ['47']]);
+       assert.strictEqual(retryIntervalStub.calledWith(RETRY_COUNT, RETRY_PAUSE), true);
+     });
+     it('should throw error if data is not valid', async function () {
+-      (adb.shell as sinon.SinonStub).resolves('invalid data');
++      (adb.shell as sinon.SinonStub).resolves('  level: invalid');
+       await assert.rejects(getBatteryInfo.bind(driver)(1), /Unable to parse battery data/);
+     });
+     it('should throw error if no data', async function () {
+-      (adb.shell as sinon.SinonStub).resolves(null);
++      (adb.shell as sinon.SinonStub).resolves('');
+       await assert.rejects(getBatteryInfo.bind(driver)(1), /No data from dumpsys/);
+     });
+   });
+   describe('getMemoryInfo', function () {
+-    const shellArgs = ['dumpsys', 'meminfo', `'${PACKAGE_NAME}'`, '|', 'grep', '-E', "'Native|Dalvik|EGL|GL|TOTAL'"];
++    const shellArgs = ['dumpsys', 'meminfo', PACKAGE_NAME];
+     const dumpsysDataAPI30 = `
+                          Pss  Private  Private  SwapPss      Rss     Heap     Heap     Heap
+                        Total    Dirty    Clean    Dirty    Total     Size    Alloc     Free
+@@ -211,12 +213,21 @@ describe('performance data', function () {
+       assert.deepStrictEqual(await getMemoryInfo.bind(driver)(PACKAGE_NAME), expectedResult);
+       assert.strictEqual(retryIntervalStub.calledWith(RETRY_COUNT, RETRY_PAUSE), true);
+     });
++    it('should pass the package name as one plain argument and filter the output on the host', async function () {
++      const injected = `${PACKAGE_NAME}'; touch /data/local/tmp/injected; '`;
++      (adb.getApiLevel as sinon.SinonStub).resolves(30);
++      const noisy = `Applications Memory Usage (in Kilobytes):\n  unrelated line\n${dumpsysDataAPI30}`;
++      (adb.shell as sinon.SinonStub).withArgs(['dumpsys', 'meminfo', PACKAGE_NAME]).resolves(dumpsysDataAPI30);
++      (adb.shell as sinon.SinonStub).withArgs(['dumpsys', 'meminfo', injected]).resolves(noisy);
++      const expected = await getMemoryInfo.bind(driver)(PACKAGE_NAME);
++      assert.deepStrictEqual(await getMemoryInfo.bind(driver)(injected), expected);
++    });
+     it('should throw error if data is not valid', async function () {
+       (adb.shell as sinon.SinonStub).resolves('TOTAL nodex nodex nodex nodex nodex nodex nodex');
+       await assert.rejects(getMemoryInfo.bind(driver)(PACKAGE_NAME, 1), /Unable to parse memory data/);
+     });
+     it('should throw error if no data', async function () {
+-      (adb.shell as sinon.SinonStub).resolves(null);
++      (adb.shell as sinon.SinonStub).resolves('');
+       await assert.rejects(getMemoryInfo.bind(driver)(PACKAGE_NAME, 1), /No data from dumpsys/);
+     });
+   });
+diff --git a/packages/driver-lib/test/unit/commands/permissions.spec.ts b/packages/driver-lib/test/unit/commands/permissions.spec.ts
+index bee530ca..d1ef6526 100644
+--- a/packages/driver-lib/test/unit/commands/permissions.spec.ts
++++ b/packages/driver-lib/test/unit/commands/permissions.spec.ts
+@@ -3,18 +3,21 @@ import {execFile} from 'node:child_process';
+ import {describe, it} from 'node:test';
+ import {promisify} from 'node:util';
+ 
++import {util} from '@appium/support';
++
+ import {mobileChangePermissions} from '../../../lib/commands/permissions.js';
+ import type {AndroidDriver} from '../../../lib/driver.js';
+ 
++// Models `adb.shell()`, which quotes every argument by default, followed by the device shell parsing
+ async function parseCommand(args: string[]): Promise<string[]> {
+-  const {stdout} = await promisify(execFile)('/bin/sh', ['-c', `set -- ${args.join(' ')}; printf '%s\\0' "$@"`]);
++  const {stdout} = await promisify(execFile)('/bin/sh', ['-c', `set -- ${util.quote(args)}; printf '%s\\0' "$@"`]);
+   return stdout.split('\0').slice(0, -1);
+ }
+ 
+ describe('permission shell arguments', function () {
+   for (const action of ['grant', 'revoke'] as const) {
+     it(
+-      `quotes the package when resolving all permissions to ${action}`,
++      `passes the package as one argument when resolving all permissions to ${action}`,
+       {skip: process.platform === 'win32'},
+       async function () {
+         const pkg = 'com.example.\'";$(printf unexpected)\n*';
+@@ -63,23 +66,27 @@ describe('permission shell arguments', function () {
+     );
+   });
+ 
+-  it('quotes appops arguments after the feature check', {skip: process.platform === 'win32'}, async function () {
+-    const value = "a'b;$(printf unexpected)\n*";
+-    let checked = false;
+-    let command: string[] = [];
+-    const driver = {
+-      opts: {},
+-      assertFeatureEnabled() {
+-        checked = true;
+-      },
+-      adb: {
+-        shell: async (args: string[]) => {
+-          assert.ok(checked);
+-          command = args;
++  it(
++    'passes appops arguments as single arguments after the feature check',
++    {skip: process.platform === 'win32'},
++    async function () {
++      const value = "a'b;$(printf unexpected)\n*";
++      let checked = false;
++      let command: string[] = [];
++      const driver = {
++        opts: {},
++        assertFeatureEnabled() {
++          checked = true;
+         },
+-      },
+-    } as unknown as AndroidDriver;
+-    await mobileChangePermissions.call(driver, value, value, 'allow', 'appops');
+-    assert.deepStrictEqual(await parseCommand(command), ['appops', 'set', value, value, 'allow']);
+-  });
++        adb: {
++          shell: async (args: string[]) => {
++            assert.ok(checked);
++            command = args;
++          },
++        },
++      } as unknown as AndroidDriver;
++      await mobileChangePermissions.call(driver, value, value, 'allow', 'appops');
++      assert.deepStrictEqual(await parseCommand(command), ['appops', 'set', value, value, 'allow']);
++    },
++  );
+ });
