@@ -119,7 +119,8 @@ for (const c of cases) {
     if (last !== want) {
       ok = false;
       why = `sent ${JSON.stringify(last)} want ${JSON.stringify(want)}`;
-    } else if (!c.skipParse) {
+    } else if (!c.skipParse && !(process.platform === 'win32' && c.args.some((a) => a.includes('\r')))) {
+      // (Git's sh on Windows reads stdin in text mode and folds CRLF; the exact-string check above covers that case)
       const parsed = await parseWithSh(last);
       if (JSON.stringify(parsed) !== JSON.stringify(c.args)) {
         ok = false;
