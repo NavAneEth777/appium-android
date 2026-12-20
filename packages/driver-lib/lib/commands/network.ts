@@ -182,6 +182,10 @@ export async function setNetworkConnection(this: AndroidDriver, type: number): P
   const isAirplaneModeEnabled = (currentState & AIRPLANE_MODE_MASK) !== 0;
   const isWiFiEnabled = (currentState & WIFI_MASK) !== 0;
   const isDataEnabled = (currentState & DATA_MASK) !== 0;
+  // Wi-Fi and data states are not reported in airplane mode, and leaving it may turn them back on
+  const isLeavingAirplaneMode = isAirplaneModeEnabled && !shouldEnableAirplaneMode;
+  const shouldChangeWifi = isLeavingAirplaneMode || shouldEnableWifi !== isWiFiEnabled;
+  const shouldChangeDataConnection = isLeavingAirplaneMode || shouldEnableDataConnection !== isDataEnabled;
 
   if (shouldEnableAirplaneMode !== isAirplaneModeEnabled) {
     await this.adb.setAirplaneMode(shouldEnableAirplaneMode);
@@ -194,7 +198,7 @@ export async function setNetworkConnection(this: AndroidDriver, type: number): P
     );
   }
 
-  if (shouldEnableWifi === isWiFiEnabled && shouldEnableDataConnection === isDataEnabled) {
+  if (!shouldChangeWifi && !shouldChangeDataConnection) {
     this.log.info('Not changing data connection/Wi-Fi states, since they are already set to expected values');
     if (await this.adb.isAirplaneModeOn()) {
       return AIRPLANE_MODE_MASK | currentState;
@@ -202,7 +206,7 @@ export async function setNetworkConnection(this: AndroidDriver, type: number): P
     return ~AIRPLANE_MODE_MASK & currentState;
   }
 
-  if (shouldEnableWifi !== isWiFiEnabled) {
+  if (shouldChangeWifi) {
     await this.setWifiState(shouldEnableWifi);
   } else {
     this.log.info(`Not changing Wi-Fi state, since it is already ${shouldEnableWifi ? 'enabled' : 'disabled'}`);
@@ -210,7 +214,7 @@ export async function setNetworkConnection(this: AndroidDriver, type: number): P
 
   if (shouldEnableAirplaneMode) {
     this.log.info('Not changing data connection state, because airplane mode is enabled');
-  } else if (shouldEnableDataConnection === isDataEnabled) {
+  } else if (!shouldChangeDataConnection) {
     this.log.info(
       `Not changing data connection state, since it is already ` +
         `${shouldEnableDataConnection ? 'enabled' : 'disabled'}`,
