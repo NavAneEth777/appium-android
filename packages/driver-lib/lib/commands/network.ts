@@ -99,22 +99,21 @@ export async function mobileSetConnectivity(
     return acc;
   }, []);
   const currentState = await this.mobileGetConnectivity(services);
+  const shouldChangeAirplaneMode = airplaneMode !== undefined && currentState.airplaneMode !== Boolean(airplaneMode);
+  if (shouldChangeAirplaneMode) {
+    await this.adb.setAirplaneMode(airplaneMode);
+    if ((await this.adb.getApiLevel()) < 30) {
+      await this.adb.broadcastAirplaneMode(airplaneMode);
+    }
+  }
   const setters: Promise<any>[] = [];
-  if (wifi !== undefined && currentState.wifi !== Boolean(wifi)) {
+  // Airplane mode turns Wi-Fi off and restores it afterwards, so the state read above
+  // only allows to skip the call if Wi-Fi is already on and airplane mode stays the same
+  if (wifi !== undefined && (!wifi || !currentState.wifi || shouldChangeAirplaneMode)) {
     setters.push(this.setWifiState(wifi));
   }
   if (data !== undefined && currentState.data !== Boolean(data)) {
     setters.push(this.setDataState(data));
-  }
-  if (airplaneMode !== undefined && currentState.airplaneMode !== Boolean(airplaneMode)) {
-    setters.push(
-      (async () => {
-        await this.adb.setAirplaneMode(airplaneMode);
-        if ((await this.adb.getApiLevel()) < 30) {
-          await this.adb.broadcastAirplaneMode(airplaneMode);
-        }
-      })(),
-    );
   }
   if (setters.length > 0) {
     await Promise.all(setters);

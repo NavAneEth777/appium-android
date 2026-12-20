@@ -578,7 +578,8 @@ export async function broadcastAirplaneMode(this: ADB, on: boolean): Promise<voi
  */
 export async function isWifiOn(this: ADB): Promise<boolean> {
   const stdout = await this.getSetting('global', 'wifi_on');
-  return parseInt(stdout, 10) !== 0;
+  // 0 - disabled, 1 - enabled, 2 - enabled while airplane mode is on, 3 - turned off by airplane mode
+  return ![0, 3].includes(parseInt(stdout, 10));
   // Alternative for Android 11+:
   // return (await this.shell(['cmd', 'wifi', 'status']).stdout.includes('Wifi is enabled'));
 }

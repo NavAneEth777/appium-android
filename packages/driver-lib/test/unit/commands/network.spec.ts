@@ -158,6 +158,33 @@ describe('Network', function () {
       });
     });
   });
+  describe('mobileSetConnectivity', function () {
+    let setWifiState: sinon.SinonStub;
+    beforeEach(function () {
+      setWifiState = settingsApp.setWifiState as sinon.SinonStub;
+      (driver.isEmulator as sinon.SinonStub).returns(false);
+      adb.getApiLevel.resolves(30);
+    });
+    it('should not change wifi if it is already on', async function () {
+      adb.isWifiOn.resolves(true);
+      await driver.mobileSetConnectivity(true);
+      sinon.assert.notCalled(setWifiState);
+    });
+    it('should keep wifi on after airplane mode is enabled', async function () {
+      adb.isWifiOn.resolves(true);
+      adb.isAirplaneModeOn.resolves(false);
+      await driver.mobileSetConnectivity(true, undefined, true);
+      sinon.assert.calledOnceWithExactly(setWifiState, true, false);
+      sinon.assert.callOrder(adb.setAirplaneMode, setWifiState);
+    });
+    it('should keep wifi off after airplane mode is disabled', async function () {
+      adb.isWifiOn.resolves(false);
+      adb.isAirplaneModeOn.resolves(true);
+      await driver.mobileSetConnectivity(false, undefined, false);
+      sinon.assert.calledOnceWithExactly(setWifiState, false, false);
+      sinon.assert.callOrder(adb.setAirplaneMode, setWifiState);
+    });
+  });
   describe('toggleData', function () {
     it('should toggle data', async function () {
       adb.isDataOn.resolves(false);
