@@ -193,22 +193,48 @@ describe('Network', function () {
       sinon.assert.calledOnceWithExactly(setWifiState, false, false);
       sinon.assert.callOrder(adb.setAirplaneMode, setWifiState);
     });
+    it('should accept wifi that airplane mode does not affect', async function () {
+      const clock = sandbox.useFakeTimers();
+      adb.isWifiOn.resolves(true);
+      adb.isAirplaneModeOn.resolves(false);
+      adb.getSetting.resolves('1');
+      const warn = sandbox.spy(driver.log, 'warn');
+      const result = driver.mobileSetConnectivity(true, undefined, true);
+      await clock.runAllAsync();
+      await result;
+      sinon.assert.notCalled(warn);
+    });
+    it('should throw if wifi stays off after airplane mode is enabled', async function () {
+      const clock = sandbox.useFakeTimers();
+      adb.isWifiOn.onFirstCall().resolves(true).resolves(false);
+      adb.isAirplaneModeOn.resolves(false);
+      adb.getSetting.resolves('3');
+      const result = assert.rejects(driver.mobileSetConnectivity(true, undefined, true), /Wi-Fi/);
+      await clock.runAllAsync();
+      await result;
+    });
     describe('on a real device below API 30', function () {
       beforeEach(function () {
         adb.getApiLevel.resolves(29);
       });
       it('should not change wifi if it is already off', async function () {
         adb.isWifiOn.resolves(false);
+        const warn = sandbox.spy(driver.log, 'warn');
         await driver.mobileSetConnectivity(false);
         sinon.assert.notCalled(setWifiState);
+        sinon.assert.calledOnce(warn);
       });
-      it('should not change wifi if airplane mode is being enabled', async function () {
-        adb.isWifiOn.resolves(true);
-        adb.isAirplaneModeOn.resolves(false);
-        await driver.mobileSetConnectivity(false, undefined, true);
-        sinon.assert.calledOnceWithExactly(adb.setAirplaneMode, true);
-        sinon.assert.notCalled(setWifiState);
-      });
+      for (const wifi of [true, false]) {
+        it(`should log that wifi: ${wifi} is skipped if airplane mode is being enabled`, async function () {
+          adb.isWifiOn.resolves(true);
+          adb.isAirplaneModeOn.resolves(false);
+          const warn = sandbox.spy(driver.log, 'warn');
+          await driver.mobileSetConnectivity(wifi, undefined, true);
+          sinon.assert.calledOnceWithExactly(adb.setAirplaneMode, true);
+          sinon.assert.notCalled(setWifiState);
+          sinon.assert.calledOnce(warn);
+        });
+      }
       it('should keep wifi off after airplane mode is disabled', async function () {
         adb.isWifiOn.resolves(false);
         adb.isAirplaneModeOn.resolves(true);

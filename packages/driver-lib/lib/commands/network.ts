@@ -116,6 +116,15 @@ export async function mobileSetConnectivity(
     if (!this.isEmulator() && (await this.adb.getApiLevel()) < 30) {
       // These devices may refuse to change Wi-Fi, especially in airplane mode, so only do it if necessary
       shouldChangeWifi = !isEnablingAirplaneMode && (shouldChangeAirplaneMode || currentState.wifi !== Boolean(wifi));
+      if (!shouldChangeWifi) {
+        this.log.warn(
+          `Not ${wifi ? 'enabling' : 'disabling'} Wi-Fi, because ` +
+            (isEnablingAirplaneMode
+              ? 'this Android version may refuse it in airplane mode'
+              : `it is already ${wifi ? 'enabled' : 'disabled'}`) +
+            (wifi ? '' : '. Android may enable it again when airplane mode is turned off'),
+        );
+      }
     }
     if (shouldChangeWifi) {
       setters.push(wifi && isEnablingAirplaneMode ? keepWifiOnInAirplaneMode.bind(this)() : this.setWifiState(wifi));
@@ -305,5 +314,8 @@ async function keepWifiOnInAirplaneMode(this: AndroidDriver): Promise<void> {
     }
     await sleep(300);
   }
-  this.log.warn('Could not verify that Wi-Fi stays on in airplane mode');
+  // `wifi_on` stays 1 if airplane mode does not affect Wi-Fi on this device
+  if (!(await this.adb.isWifiOn())) {
+    throw new Error('Wi-Fi is still off after enabling it in airplane mode');
+  }
 }
