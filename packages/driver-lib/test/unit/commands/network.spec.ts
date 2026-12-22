@@ -223,6 +223,20 @@ describe('Network', function () {
         await driver.mobileSetConnectivity(false);
         sinon.assert.notCalled(setWifiState);
         sinon.assert.calledOnce(warn);
+        assert.doesNotMatch(warn.firstCall.args[0], /airplane mode/);
+      });
+      it('should accept a refused wifi change if wifi ends up as requested', async function () {
+        adb.isWifiOn.onFirstCall().resolves(false).resolves(true);
+        adb.isAirplaneModeOn.resolves(true);
+        setWifiState.rejects(new Error('refused'));
+        await driver.mobileSetConnectivity(true, undefined, false);
+        sinon.assert.calledOnceWithExactly(setWifiState, true, false);
+      });
+      it('should throw a refused wifi change if wifi does not end up as requested', async function () {
+        adb.isWifiOn.resolves(false);
+        adb.isAirplaneModeOn.resolves(true);
+        setWifiState.rejects(new Error('refused'));
+        await assert.rejects(driver.mobileSetConnectivity(true, undefined, false), /refused/);
       });
       for (const wifi of [true, false]) {
         it(`should log that wifi: ${wifi} is skipped if airplane mode is being enabled`, async function () {

@@ -75,6 +75,7 @@ export async function isWifiOn(this: AndroidDriver): Promise<boolean> {
  * An unset value means to not change the state for the given service.
  * @returns Promise that resolves when the connectivity state is set.
  * @throws {errors.InvalidArgumentError} If none of the options are provided.
+ * @throws {Error} If Wi-Fi is still off after enabling it together with airplane mode.
  */
 export async function mobileSetConnectivity(
   this: AndroidDriver,
@@ -122,12 +123,16 @@ export async function mobileSetConnectivity(
             (isEnablingAirplaneMode
               ? 'this Android version may refuse it in airplane mode'
               : `it is already ${wifi ? 'enabled' : 'disabled'}`) +
-            (wifi ? '' : '. Android may enable it again when airplane mode is turned off'),
+            (!wifi && (await this.adb.isAirplaneModeOn())
+              ? '. Android may enable it again when airplane mode is turned off'
+              : ''),
         );
       }
     }
     if (shouldChangeWifi) {
-      setters.push(wifi && isEnablingAirplaneMode ? keepWifiOnInAirplaneMode.bind(this)() : this.setWifiState(wifi));
+      setters.push(
+        wifi && isEnablingAirplaneMode ? keepWifiOnInAirplaneMode.bind(this)() : setWifiStateIfNeeded.bind(this)(wifi),
+      );
     }
   }
   if (data !== undefined && currentState.data !== Boolean(data)) {
@@ -317,5 +322,20 @@ async function keepWifiOnInAirplaneMode(this: AndroidDriver): Promise<void> {
   // `wifi_on` stays 1 if airplane mode does not affect Wi-Fi on this device
   if (!(await this.adb.isWifiOn())) {
     throw new Error('Wi-Fi is still off after enabling it in airplane mode');
+  }
+}
+
+/**
+ * Sets the Wi-Fi state and ignores a refusal if Wi-Fi is already in that state.
+ *
+ * Older devices may refuse the change even though turning off airplane mode has already applied it.
+ */
+async function setWifiStateIfNeeded(this: AndroidDriver, isOn: boolean): Promise<void> {
+  try {
+    await this.setWifiState(isOn);
+  } catch (e) {
+    if ((await this.adb.isWifiOn()) !== isOn) {
+      throw e;
+    }
   }
 }
