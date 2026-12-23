@@ -585,6 +585,16 @@ export async function isWifiOn(this: ADB): Promise<boolean> {
 }
 
 /**
+ * Check whether WiFi has been enabled while airplane mode is on.
+ *
+ * @returns True if WiFi has been enabled after airplane mode was applied.
+ */
+export async function isWifiOnInAirplaneMode(this: ADB): Promise<boolean> {
+  // See isWifiOn for the possible values
+  return parseInt(await this.getSetting('global', 'wifi_on'), 10) === 2;
+}
+
+/**
  * Check the state of Data transfer on the device under test.
  *
  * @returns True if Data transfer is enabled.

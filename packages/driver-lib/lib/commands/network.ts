@@ -108,32 +108,10 @@ export async function mobileSetConnectivity(
       await this.adb.broadcastAirplaneMode(airplaneMode);
     }
   }
-  const isEnablingAirplaneMode = shouldChangeAirplaneMode && Boolean(airplaneMode);
+  const newAirplaneMode = shouldChangeAirplaneMode ? airplaneMode : undefined;
   const setters: Promise<any>[] = [];
-  if (wifi !== undefined) {
-    // Airplane mode turns Wi-Fi off and restores it afterwards, so the state read above
-    // only allows to skip the call if Wi-Fi is already on and airplane mode stays the same
-    let shouldChangeWifi = !wifi || !currentState.wifi || shouldChangeAirplaneMode;
-    if (!this.isEmulator() && (await this.adb.getApiLevel()) < 30) {
-      // These devices may refuse to change Wi-Fi, especially in airplane mode, so only do it if necessary
-      shouldChangeWifi = !isEnablingAirplaneMode && (shouldChangeAirplaneMode || currentState.wifi !== Boolean(wifi));
-      if (!shouldChangeWifi) {
-        this.log.warn(
-          `Not ${wifi ? 'enabling' : 'disabling'} Wi-Fi, because ` +
-            (isEnablingAirplaneMode
-              ? 'this Android version may refuse it in airplane mode'
-              : `it is already ${wifi ? 'enabled' : 'disabled'}`) +
-            (!wifi && (await this.adb.isAirplaneModeOn())
-              ? '. Android may enable it again when airplane mode is turned off'
-              : ''),
-        );
-      }
-    }
-    if (shouldChangeWifi) {
-      setters.push(
-        wifi && isEnablingAirplaneMode ? keepWifiOnInAirplaneMode.bind(this)() : setWifiStateIfNeeded.bind(this)(wifi),
-      );
-    }
+  if (wifi !== undefined && (await shouldChangeWifi.call(this, wifi, Boolean(currentState.wifi), newAirplaneMode))) {
+    setters.push(wifi && newAirplaneMode ? keepWifiOnInAirplaneMode.call(this) : setWifiStateIfNeeded.call(this, wifi));
   }
   if (data !== undefined && currentState.data !== Boolean(data)) {
     setters.push(this.setDataState(data));
@@ -306,20 +284,56 @@ export async function toggleFlightMode(this: AndroidDriver): Promise<void> {
 }
 
 /**
+ * Checks if the Wi-Fi state has to be set and logs the reason if it does not on older real devices.
+ *
+ * @param wifi The requested Wi-Fi state.
+ * @param isWifiOn The Wi-Fi state before airplane mode was changed.
+ * @param newAirplaneMode The new airplane mode state or undefined if it was not changed.
+ */
+async function shouldChangeWifi(
+  this: AndroidDriver,
+  wifi: boolean,
+  isWifiOn: boolean,
+  newAirplaneMode?: boolean,
+): Promise<boolean> {
+  const isAirplaneModeChanged = newAirplaneMode !== undefined;
+  if (this.isEmulator() || (await this.adb.getApiLevel()) >= 30) {
+    // Airplane mode turns Wi-Fi off and restores it afterwards, so the previous state only
+    // allows to skip the call if Wi-Fi is already on and airplane mode stays the same
+    return !wifi || !isWifiOn || isAirplaneModeChanged;
+  }
+  // These devices may refuse to change Wi-Fi, especially in airplane mode, so only do it if necessary
+  if (!newAirplaneMode && (isAirplaneModeChanged || isWifiOn !== Boolean(wifi))) {
+    return true;
+  }
+  const mayBeEnabledLater = !wifi && (await this.adb.isAirplaneModeOn());
+  this.log.warn(formatSkippedWifiChange(wifi, Boolean(newAirplaneMode), mayBeEnabledLater));
+  return false;
+}
+
+function formatSkippedWifiChange(wifi: boolean, isEnablingAirplaneMode: boolean, mayBeEnabledLater: boolean): string {
+  const reason = isEnablingAirplaneMode
+    ? 'this Android version may refuse it in airplane mode'
+    : `it is already ${wifi ? 'enabled' : 'disabled'}`;
+  const hint = mayBeEnabledLater ? '. Android may enable it again when airplane mode is turned off' : '';
+  return `Not ${wifi ? 'enabling' : 'disabling'} Wi-Fi, because ${reason}${hint}`;
+}
+
+/**
  * Enables Wi-Fi right after airplane mode has been enabled.
  *
  * Android applies airplane mode asynchronously and turns Wi-Fi off if it was enabled before that.
- * `wifi_on` is only set to 2 if Wi-Fi was enabled after airplane mode has been applied.
+ * Wi-Fi only stays on if it was enabled after airplane mode has been applied.
  */
 async function keepWifiOnInAirplaneMode(this: AndroidDriver): Promise<void> {
   for (let attempt = 0; attempt < 10; attempt++) {
     await this.setWifiState(true);
-    if ((await this.adb.getSetting('global', 'wifi_on')) === '2') {
+    if (await this.adb.isWifiOnInAirplaneMode()) {
       return;
     }
     await sleep(300);
   }
-  // `wifi_on` stays 1 if airplane mode does not affect Wi-Fi on this device
+  // Airplane mode does not affect Wi-Fi on some devices, so it is enough if Wi-Fi is on
   if (!(await this.adb.isWifiOn())) {
     throw new Error('Wi-Fi is still off after enabling it in airplane mode');
   }

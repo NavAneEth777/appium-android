@@ -396,6 +396,19 @@ describe('general commands', function () {
         assert.strictEqual(await adb.isWifiOn(), false);
       });
     });
+    describe('isWifiOnInAirplaneMode', function () {
+      for (const [value, expected] of [
+        ['0', false],
+        ['1', false],
+        ['2', true],
+        ['3', false],
+      ] as const) {
+        it(`should be ${expected} if wifi_on is ${value}`, async function () {
+          mocks.adb.expects('getSetting').once().withExactArgs('global', 'wifi_on').returns(value);
+          assert.strictEqual(await adb.isWifiOnInAirplaneMode(), expected);
+        });
+      }
+    });
     describe('setWifiState', function () {
       it('should call shell with correct args for real device', async function () {
         mocks.adb
