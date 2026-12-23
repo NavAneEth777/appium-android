@@ -260,6 +260,21 @@ describe('Network', function () {
         setWifiState.rejects(new Error('refused'));
         await assert.rejects(driver.mobileSetConnectivity(true, undefined, false), /refused/);
       });
+      it('should accept a refusal to turn wifi off if it stays off', async function () {
+        adb.isWifiOn.resolves(false);
+        adb.isWifiPersistedOff.resolves(true);
+        adb.isAirplaneModeOn.resolves(true);
+        setWifiState.rejects(new Error('refused'));
+        await driver.mobileSetConnectivity(false, undefined, false);
+        sinon.assert.calledOnceWithExactly(setWifiState, false, false);
+      });
+      it('should throw a refusal to turn wifi off if Android is going to restore it', async function () {
+        adb.isWifiOn.resolves(false);
+        adb.isWifiPersistedOff.resolves(false);
+        adb.isAirplaneModeOn.resolves(true);
+        setWifiState.rejects(new Error('refused'));
+        await assert.rejects(driver.mobileSetConnectivity(false, undefined, false), /refused/);
+      });
       for (const wifi of [true, false]) {
         it(`should log that wifi: ${wifi} is skipped if airplane mode is being enabled`, async function () {
           adb.isWifiOn.resolves(true);

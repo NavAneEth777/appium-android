@@ -595,6 +595,16 @@ export async function isWifiOnInAirplaneMode(this: ADB): Promise<boolean> {
 }
 
 /**
+ * Check whether WiFi is off and stays off after airplane mode is turned off.
+ *
+ * @returns True if WiFi is off and Android is not going to restore it.
+ */
+export async function isWifiPersistedOff(this: ADB): Promise<boolean> {
+  // See isWifiOn for the possible values
+  return parseInt(await this.getSetting('global', 'wifi_on'), 10) === 0;
+}
+
+/**
  * Check the state of Data transfer on the device under test.
  *
  * @returns True if Data transfer is enabled.

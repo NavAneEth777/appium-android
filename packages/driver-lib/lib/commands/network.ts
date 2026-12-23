@@ -348,7 +348,8 @@ async function setWifiStateIfNeeded(this: AndroidDriver, isOn: boolean): Promise
   try {
     await this.setWifiState(isOn);
   } catch (e) {
-    if ((await this.adb.isWifiOn()) !== isOn) {
+    // Wi-Fi that airplane mode has turned off does not count as off, because Android restores it later
+    if (!(await (isOn ? this.adb.isWifiOn() : this.adb.isWifiPersistedOff()))) {
       throw e;
     }
   }
