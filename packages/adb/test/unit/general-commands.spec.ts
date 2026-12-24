@@ -393,7 +393,13 @@ describe('general commands', function () {
       });
       it('should be false if wifi has been turned off by airplane mode', async function () {
         mocks.adb.expects('getSetting').once().withExactArgs('global', 'wifi_on').returns('3');
+        mocks.adb.expects('getSetting').once().withExactArgs('global', 'airplane_mode_on').returns('1');
         assert.strictEqual(await adb.isWifiOn(), false);
+      });
+      it('should be true if airplane mode that has turned wifi off is not on anymore', async function () {
+        mocks.adb.expects('getSetting').once().withExactArgs('global', 'wifi_on').returns('3');
+        mocks.adb.expects('getSetting').once().withExactArgs('global', 'airplane_mode_on').returns('0');
+        assert.strictEqual(await adb.isWifiOn(), true);
       });
     });
     describe('isWifiOnInAirplaneMode', function () {
