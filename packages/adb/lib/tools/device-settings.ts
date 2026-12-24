@@ -574,6 +574,9 @@ export async function broadcastAirplaneMode(this: ADB, on: boolean): Promise<voi
 /**
  * Check the state of WiFi on the device under test.
  *
+ * WiFi that has been turned off by airplane mode counts as disabled, even though Android
+ * restores it afterwards. WiFi that has been enabled while airplane mode is on counts as enabled.
+ *
  * @returns True if WiFi is enabled.
  */
 export async function isWifiOn(this: ADB): Promise<boolean> {

@@ -287,23 +287,23 @@ export async function toggleFlightMode(this: AndroidDriver): Promise<void> {
  * Checks if the Wi-Fi state has to be set and logs the reason if it does not on older real devices.
  *
  * @param wifi The requested Wi-Fi state.
- * @param isWifiOn The Wi-Fi state before airplane mode was changed.
+ * @param wasWifiOn The Wi-Fi state before airplane mode was changed.
  * @param newAirplaneMode The new airplane mode state or undefined if it was not changed.
  */
 async function shouldChangeWifi(
   this: AndroidDriver,
   wifi: boolean,
-  isWifiOn: boolean,
+  wasWifiOn: boolean,
   newAirplaneMode?: boolean,
 ): Promise<boolean> {
   const isAirplaneModeChanged = newAirplaneMode !== undefined;
   if (this.isEmulator() || (await this.adb.getApiLevel()) >= 30) {
     // Airplane mode turns Wi-Fi off and restores it afterwards, so the previous state only
     // allows to skip the call if Wi-Fi is already on and airplane mode stays the same
-    return !wifi || !isWifiOn || isAirplaneModeChanged;
+    return !wifi || !wasWifiOn || isAirplaneModeChanged;
   }
   // These devices may refuse to change Wi-Fi, especially in airplane mode, so only do it if necessary
-  if (!newAirplaneMode && (isAirplaneModeChanged || isWifiOn !== Boolean(wifi))) {
+  if (!newAirplaneMode && (isAirplaneModeChanged || wasWifiOn !== Boolean(wifi))) {
     return true;
   }
   const mayBeEnabledLater = !wifi && (await this.adb.isAirplaneModeOn());
