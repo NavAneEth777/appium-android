@@ -1,4 +1,5 @@
 import {util} from '@appium/support';
+import type {WifiState} from 'appium-adb';
 import {errors} from 'appium/driver.js';
 import {ConditionUnmetError, waitForCondition} from 'asyncbox';
 
@@ -290,14 +291,10 @@ export async function toggleFlightMode(this: AndroidDriver): Promise<void> {
  * asynchronously, so Wi-Fi only stays on if it is enabled after that.
  */
 async function ensureWifiState(this: AndroidDriver, isOn: boolean, isEnteringAirplaneMode: boolean): Promise<void> {
-  const isDone = async (): Promise<boolean> => {
-    const state = await this.adb.getWifiState();
-    return isOn
-      ? state === 'enabledInAirplaneMode' || (state === 'enabled' && !isEnteringAirplaneMode)
-      : state === 'disabled';
-  };
+  const isDone = (state: WifiState): boolean =>
+    isOn ? state === 'enabledInAirplaneMode' || (state === 'enabled' && !isEnteringAirplaneMode) : state === 'disabled';
 
-  if (await isDone()) {
+  if (isDone(await this.adb.getWifiState())) {
     this.log.info(`Not changing Wi-Fi state, since it is already ${isOn ? 'enabled' : 'disabled'}`);
     return;
   }
@@ -308,15 +305,18 @@ async function ensureWifiState(this: AndroidDriver, isOn: boolean, isEnteringAir
     return;
   }
 
+  await this.setWifiState(isOn);
   if (!isOn || !isEnteringAirplaneMode) {
-    await this.setWifiState(isOn);
     return;
   }
   try {
     await waitForCondition(
       async () => {
-        await this.setWifiState(true);
-        return await isDone();
+        const state = await this.adb.getWifiState();
+        if (state === 'disabled' || state === 'disabledByAirplaneMode') {
+          await this.setWifiState(true);
+        }
+        return isDone(state);
       },
       {waitMs: 5000, intervalMs: 300},
     );

@@ -205,7 +205,7 @@ describe('Network', function () {
       const result = driver.mobileSetConnectivity(true, undefined, true);
       await clock.runAllAsync();
       await result;
-      sinon.assert.calledThrice(setWifiState);
+      sinon.assert.calledTwice(setWifiState);
       sinon.assert.alwaysCalledWithExactly(setWifiState, true, false);
     });
     it('should accept wifi that airplane mode does not affect', async function () {
@@ -216,6 +216,7 @@ describe('Network', function () {
       const result = driver.mobileSetConnectivity(true, undefined, true);
       await clock.runAllAsync();
       await result;
+      sinon.assert.calledOnceWithExactly(setWifiState, true, false);
     });
     it('should throw if wifi stays off after airplane mode is enabled', async function () {
       const clock = sandbox.useFakeTimers();
