@@ -4,7 +4,7 @@ import type {ExecError} from 'teen_process';
 
 import type {ADB} from '../adb.js';
 import {log} from '../logger.js';
-import type {SetPropOpts} from './types.js';
+import type {SetPropOpts, WifiState} from './types.js';
 
 const ANIMATION_SCALE_KEYS = [
   'animator_duration_scale',
@@ -572,43 +572,31 @@ export async function broadcastAirplaneMode(this: ADB, on: boolean): Promise<voi
 }
 
 /**
+ * Get the detailed state of WiFi on the device under test.
+ */
+export async function getWifiState(this: ADB): Promise<WifiState> {
+  switch (parseInt(await this.getSetting('global', 'wifi_on'), 10)) {
+    case 0:
+      return 'disabled';
+    case 2:
+      return 'enabledInAirplaneMode';
+    case 3:
+      // Android 8 and 9 keep this value after airplane mode is turned off, although WiFi is on again
+      return (await this.isAirplaneModeOn()) ? 'disabledByAirplaneMode' : 'enabled';
+    default:
+      return 'enabled';
+  }
+}
+
+/**
  * Check the state of WiFi on the device under test.
  *
- * WiFi that has been turned off by airplane mode counts as disabled, even though Android
- * restores it afterwards. WiFi that has been enabled while airplane mode is on counts as enabled.
- *
- * @returns True if WiFi is enabled.
+ * @returns True if WiFi is enabled. WiFi that has been turned off by airplane mode counts as disabled.
  */
 export async function isWifiOn(this: ADB): Promise<boolean> {
-  // 0 - disabled, 1 - enabled, 2 - enabled while airplane mode is on, 3 - turned off by airplane mode
-  const state = parseInt(await this.getSetting('global', 'wifi_on'), 10);
-  if (state === 3) {
-    // Android 8 and 9 keep this value after airplane mode is turned off, although WiFi is on again
-    return !(await this.isAirplaneModeOn());
-  }
-  return state !== 0;
+  return ['enabled', 'enabledInAirplaneMode'].includes(await this.getWifiState());
   // Alternative for Android 11+:
   // return (await this.shell(['cmd', 'wifi', 'status']).stdout.includes('Wifi is enabled'));
-}
-
-/**
- * Check whether WiFi has been enabled while airplane mode is on.
- *
- * @returns True if WiFi has been enabled after airplane mode was applied.
- */
-export async function isWifiOnInAirplaneMode(this: ADB): Promise<boolean> {
-  // See isWifiOn for the possible values
-  return parseInt(await this.getSetting('global', 'wifi_on'), 10) === 2;
-}
-
-/**
- * Check whether WiFi is off and stays off after airplane mode is turned off.
- *
- * @returns True if WiFi is off and Android is not going to restore it.
- */
-export async function isWifiPersistedOff(this: ADB): Promise<boolean> {
-  // See isWifiOn for the possible values
-  return parseInt(await this.getSetting('global', 'wifi_on'), 10) === 0;
 }
 
 /**
