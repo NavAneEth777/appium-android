@@ -174,6 +174,7 @@ describe('Network', function () {
         adb.getWifiState.resolves(state);
         await driver.mobileSetConnectivity(wifi);
         sinon.assert.notCalled(setWifiState);
+        sinon.assert.notCalled(adb.isWifiOn);
       });
     }
     it('should turn wifi off if airplane mode has only paused it', async function () {
@@ -224,6 +225,14 @@ describe('Network', function () {
       const result = assert.rejects(driver.mobileSetConnectivity(true, undefined, true), /Wi-Fi is still off/);
       await clock.runAllAsync();
       await result;
+    });
+    it('should throw at once if enabling wifi in airplane mode fails', async function () {
+      adb.isAirplaneModeOn.resolves(false);
+      adb.isWifiOn.resolves(true);
+      adb.getWifiState.resolves('enabled');
+      setWifiState.rejects(new Error('refused'));
+      await assert.rejects(driver.mobileSetConnectivity(true, undefined, true), /refused/);
+      sinon.assert.calledOnce(setWifiState);
     });
     it('should turn wifi off after airplane mode is disabled', async function () {
       adb.isAirplaneModeOn.resolves(true);

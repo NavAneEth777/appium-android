@@ -1,6 +1,6 @@
 import {util} from '@appium/support';
 import {errors} from 'appium/driver.js';
-import {sleep} from 'asyncbox';
+import {ConditionUnmetError, waitForCondition} from 'asyncbox';
 
 import type {AndroidDriverConstraints} from '../constraints.js';
 import type {AndroidDriver} from '../driver.js';
@@ -89,8 +89,8 @@ export async function mobileSetConnectivity(
     );
   }
 
+  // ensureWifiState reads the Wi-Fi state itself
   const connectivityPairs: [boolean | undefined, ServiceType][] = [
-    [wifi, WIFI_KEY_NAME],
     [data, DATA_KEY_NAME],
     [airplaneMode, AIRPLANE_MODE_KEY_NAME],
   ];
@@ -308,16 +308,25 @@ async function ensureWifiState(this: AndroidDriver, isOn: boolean, isEnteringAir
     return;
   }
 
-  await this.setWifiState(isOn);
   if (!isOn || !isEnteringAirplaneMode) {
+    await this.setWifiState(isOn);
     return;
   }
-  for (let attempt = 1; attempt < 10 && !(await isDone()); attempt++) {
-    await sleep(300);
-    await this.setWifiState(true);
-  }
-  // Airplane mode does not affect Wi-Fi on some devices, so it is enough if Wi-Fi is on
-  if (!(await this.adb.isWifiOn())) {
-    throw new Error('Wi-Fi is still off after enabling it in airplane mode');
+  try {
+    await waitForCondition(
+      async () => {
+        await this.setWifiState(true);
+        return await isDone();
+      },
+      {waitMs: 5000, intervalMs: 300},
+    );
+  } catch (e) {
+    if (!ConditionUnmetError.is(e)) {
+      throw e;
+    }
+    // Airplane mode does not affect Wi-Fi on some devices, so it is enough if Wi-Fi is on
+    if (!(await this.adb.isWifiOn())) {
+      throw new Error('Wi-Fi is still off after enabling it in airplane mode', {cause: e});
+    }
   }
 }
