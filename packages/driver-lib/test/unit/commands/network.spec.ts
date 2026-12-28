@@ -116,6 +116,53 @@ describe('Network', function () {
       assert.strictEqual(setDataStateStub4.calledWithExactly(true), true);
     });
   });
+  describe('setNetworkConnection if airplane mode changes', function () {
+    // Follows WifiSettingsStore of AOSP: airplane mode suspends Wi-Fi and restores it afterwards
+    let phone: {airplaneMode: boolean; wifi: 'on' | 'off' | 'suspended'; data: boolean};
+    beforeEach(function () {
+      (driver.isEmulator as sinon.SinonStub).returns(false);
+      adb.getApiLevel.resolves(30);
+      adb.isAirplaneModeOn.callsFake(async () => phone.airplaneMode);
+      adb.isWifiOn.callsFake(async () => phone.wifi === 'on');
+      adb.isDataOn.callsFake(async () => phone.data);
+      adb.getWifiState.callsFake(async () => {
+        if (phone.wifi === 'on') {
+          return phone.airplaneMode ? 'enabledInAirplaneMode' : 'enabled';
+        }
+        return phone.wifi === 'off' ? 'disabled' : 'disabledByAirplaneMode';
+      });
+      adb.setAirplaneMode.callsFake(async (on) => {
+        phone.airplaneMode = on;
+        if (phone.wifi !== 'off') {
+          phone.wifi = on ? 'suspended' : 'on';
+        }
+      });
+      sandbox.stub(driver, 'setWifiState').callsFake(async (on) => {
+        phone.wifi = on ? 'on' : 'off';
+      });
+      sandbox.stub(driver, 'setDataState').callsFake(async (on) => {
+        phone.data = on;
+      });
+    });
+    for (const type of [0, 2, 4, 6]) {
+      it(`should apply the requested state ${type} after leaving airplane mode`, async function () {
+        phone = {airplaneMode: true, wifi: 'suspended', data: true};
+        assert.strictEqual(await driver.setNetworkConnection(type), type);
+        assert.deepStrictEqual(phone, {
+          airplaneMode: false,
+          wifi: type & 2 ? 'on' : 'off',
+          data: Boolean(type & 4),
+        });
+      });
+    }
+    for (const data of [true, false]) {
+      it(`should keep wifi on in airplane mode if data was ${data ? 'on' : 'off'}`, async function () {
+        phone = {airplaneMode: false, wifi: 'on', data};
+        await driver.setNetworkConnection(3);
+        assert.deepStrictEqual(phone, {airplaneMode: true, wifi: 'on', data});
+      });
+    }
+  });
   describe('mobileGetConnectivity', function () {
     it('should raise unsupported services in string', async function () {
       await assert.rejects(driver.mobileGetConnectivity('bad' as any), errors.InvalidArgumentError);

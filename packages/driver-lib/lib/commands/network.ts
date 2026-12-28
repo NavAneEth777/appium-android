@@ -182,8 +182,13 @@ export async function setNetworkConnection(this: AndroidDriver, type: number): P
   const isAirplaneModeEnabled = (currentState & AIRPLANE_MODE_MASK) !== 0;
   const isWiFiEnabled = (currentState & WIFI_MASK) !== 0;
   const isDataEnabled = (currentState & DATA_MASK) !== 0;
+  const shouldChangeAirplaneMode = shouldEnableAirplaneMode !== isAirplaneModeEnabled;
+  // The current state has no Wi-Fi and data bits in airplane mode, and changing this mode may change Wi-Fi
+  const shouldChangeWifi = shouldChangeAirplaneMode || shouldEnableWifi !== isWiFiEnabled;
+  const shouldChangeDataConnection =
+    (shouldChangeAirplaneMode && !shouldEnableAirplaneMode) || shouldEnableDataConnection !== isDataEnabled;
 
-  if (shouldEnableAirplaneMode !== isAirplaneModeEnabled) {
+  if (shouldChangeAirplaneMode) {
     await this.adb.setAirplaneMode(shouldEnableAirplaneMode);
     if ((await this.adb.getApiLevel()) < 30) {
       await this.adb.broadcastAirplaneMode(shouldEnableAirplaneMode);
@@ -194,7 +199,7 @@ export async function setNetworkConnection(this: AndroidDriver, type: number): P
     );
   }
 
-  if (shouldEnableWifi === isWiFiEnabled && shouldEnableDataConnection === isDataEnabled) {
+  if (!shouldChangeWifi && !shouldChangeDataConnection) {
     this.log.info('Not changing data connection/Wi-Fi states, since they are already set to expected values');
     if (await this.adb.isAirplaneModeOn()) {
       return AIRPLANE_MODE_MASK | currentState;
@@ -202,15 +207,15 @@ export async function setNetworkConnection(this: AndroidDriver, type: number): P
     return ~AIRPLANE_MODE_MASK & currentState;
   }
 
-  if (shouldEnableWifi !== isWiFiEnabled) {
-    await this.setWifiState(shouldEnableWifi);
+  if (shouldChangeWifi) {
+    await ensureWifiState.call(this, shouldEnableWifi, shouldChangeAirplaneMode && shouldEnableAirplaneMode);
   } else {
     this.log.info(`Not changing Wi-Fi state, since it is already ${shouldEnableWifi ? 'enabled' : 'disabled'}`);
   }
 
   if (shouldEnableAirplaneMode) {
     this.log.info('Not changing data connection state, because airplane mode is enabled');
-  } else if (shouldEnableDataConnection === isDataEnabled) {
+  } else if (!shouldChangeDataConnection) {
     this.log.info(
       `Not changing data connection state, since it is already ` +
         `${shouldEnableDataConnection ? 'enabled' : 'disabled'}`,
