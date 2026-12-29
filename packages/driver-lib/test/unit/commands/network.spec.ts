@@ -77,6 +77,7 @@ describe('Network', function () {
     it('should turn on and broadcast airplane mode', async function () {
       sandbox.stub(driver, 'getNetworkConnection').resolves(0);
       adb.getApiLevel.resolves(29);
+      adb.getWifiState.resolves('disabled');
       const setWifiStateStubB = sandbox.stub(driver, 'setWifiState');
       const setDataStateStubB = sandbox.stub(driver, 'setDataState');
       await driver.setNetworkConnection(1);
@@ -145,16 +146,27 @@ describe('Network', function () {
       });
     });
     for (const type of [0, 2, 4, 6]) {
-      it(`should apply the requested state ${type} after leaving airplane mode`, async function () {
-        phone = {airplaneMode: true, wifi: 'suspended', data: true};
-        assert.strictEqual(await driver.setNetworkConnection(type), type);
-        assert.deepStrictEqual(phone, {
-          airplaneMode: false,
-          wifi: type & 2 ? 'on' : 'off',
-          data: Boolean(type & 4),
+      for (const data of [true, false]) {
+        it(`should apply state ${type} after airplane mode if data was ${data ? 'on' : 'off'}`, async function () {
+          phone = {airplaneMode: true, wifi: 'suspended', data};
+          assert.strictEqual(await driver.setNetworkConnection(type), type);
+          const shouldEnableData = Boolean(type & 4);
+          assert.deepStrictEqual(phone, {airplaneMode: false, wifi: type & 2 ? 'on' : 'off', data: shouldEnableData});
+          // Android 9 and 10 have no command to change data, so it must not be called without a need
+          assert.strictEqual((driver.setDataState as sinon.SinonStub).called, shouldEnableData !== data);
         });
-      });
+      }
     }
+    it('should turn wifi off if airplane mode is already on', async function () {
+      phone = {airplaneMode: true, wifi: 'on', data: true};
+      assert.strictEqual(await driver.setNetworkConnection(1), 1);
+      assert.deepStrictEqual(phone, {airplaneMode: true, wifi: 'off', data: true});
+    });
+    it('should not change wifi that airplane mode has already turned off', async function () {
+      phone = {airplaneMode: true, wifi: 'suspended', data: true};
+      assert.strictEqual(await driver.setNetworkConnection(1), 1);
+      sinon.assert.notCalled(driver.setWifiState as sinon.SinonStub);
+    });
     for (const data of [true, false]) {
       it(`should keep wifi on in airplane mode if data was ${data ? 'on' : 'off'}`, async function () {
         phone = {airplaneMode: false, wifi: 'on', data};
