@@ -152,8 +152,9 @@ describe('Network', function () {
           assert.strictEqual(await driver.setNetworkConnection(type), type);
           const shouldEnableData = Boolean(type & 4);
           assert.deepStrictEqual(phone, {airplaneMode: false, wifi: type & 2 ? 'on' : 'off', data: shouldEnableData});
-          // Android 9 and 10 have no command to change data, so it must not be called without a need
-          assert.strictEqual((driver.setDataState as sinon.SinonStub).called, shouldEnableData !== data);
+          // Always call setDataState(true) when data is requested (isDataOn can be stale on multi-SIM phones),
+          // and only call setDataState(false) if isDataOn reports data is on
+          assert.strictEqual((driver.setDataState as sinon.SinonStub).called, shouldEnableData || data);
         });
       }
     }
