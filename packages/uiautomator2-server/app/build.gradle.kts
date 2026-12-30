@@ -152,26 +152,22 @@ dependencies {
     androidTestImplementation(libs.junit)
 }
 
-val apiDemosApkFile = project.file("${project.layout.buildDirectory.get()}/downloads/ApiDemos-debug.apk")
+val apiDemosVersion = "6.2.0"
+val apiDemosApkFile = project.file("${project.layout.buildDirectory.get()}/downloads/ApiDemos-$apiDemosVersion-debug.apk")
 
 val downloadApiDemosApk by tasks.register("downloadApiDemosApk") {
     group = "install"
     description = "Download ApiDemos APK from GitHub releases."
-    val apkUrl = "https://github.com/appium/android-apidemos/releases/download/v6.0.2/ApiDemos-debug.apk"
+    val apkUrl = "https://github.com/appium/appium-android/releases/download/android-apidemos@$apiDemosVersion/ApiDemos-debug.apk"
     outputs.file(apiDemosApkFile)
 
-    doFirst {
+    doLast {
         apiDemosApkFile.parentFile.mkdirs()
-        if (!apiDemosApkFile.exists()) {
-            logger.quiet("Downloading ApiDemos APK from: $apkUrl")
-            URI(apkUrl).toURL().openStream().use { input ->
-                apiDemosApkFile.outputStream().use { output ->
-                    input.copyTo(output)
-                }
+        logger.quiet("Downloading ApiDemos APK from: $apkUrl")
+        URI(apkUrl).toURL().openStream().use { input ->
+            apiDemosApkFile.outputStream().use { output ->
+                input.copyTo(output)
             }
-            logger.quiet("Downloaded ApiDemos APK to: ${apiDemosApkFile.absolutePath}")
-        } else {
-            logger.quiet("ApiDemos APK already exists at: ${apiDemosApkFile.absolutePath}")
         }
     }
 }

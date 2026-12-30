@@ -121,14 +121,10 @@ public class ActionsTokenizer {
     }
 
 
-    private static long extractDuration(final W3CItemModel item, final W3CGestureModel gesture) {
+    private long durationForTick(W3CItemModel item, W3CGestureModel gesture, int tick) {
+        // Missing durations inherit the longest action in this tick. An explicit zero stays instant.
         if (gesture.duration == null) {
-            throw new ActionsParseException(
-                String.format(
-                    "Missing %s key for action item '%s' of action with id '%s'",
-                    ACTION_ITEM_DURATION_KEY, gesture.type, item.id
-                )
-            );
+            return tickStarts[tick + 1] - tickStarts[tick];
         }
         if (gesture.duration < 0) {
             throw new ActionsParseException(
@@ -138,7 +134,7 @@ public class ActionsTokenizer {
                 )
             );
         }
-        return gesture.duration;
+        return alignDuration(gesture.duration);
     }
 
     @Nullable
@@ -290,7 +286,7 @@ public class ActionsTokenizer {
                     )
                 );
             }
-            timeDelta += alignDuration(extractDuration(item, gesture));
+            timeDelta += durationForTick(item, gesture, tick);
             recordEventParams(timeDelta, null);
         }
     }
@@ -304,7 +300,7 @@ public class ActionsTokenizer {
             timeDelta = alignToTick(timeDelta, tickIdx);
             switch (gesture.type) {
                 case ACTION_ITEM_TYPE_PAUSE:
-                    timeDelta += alignDuration(extractDuration(item, gesture));
+                    timeDelta += durationForTick(item, gesture, tickIdx);
                     recordEventParams(timeDelta, null);
                     break;
                 case ACTION_ITEM_TYPE_KEY_DOWN:
@@ -445,18 +441,11 @@ public class ActionsTokenizer {
         for (int tickIdx = 0; tickIdx < item.actions.size(); tickIdx++) {
             final W3CGestureModel gesture = item.actions.get(tickIdx);
             final long tickStart = tickStarts[tickIdx];
-            final long tickDuration = tickStarts[tickIdx + 1] - tickStart;
-            if (gesture.duration != null && gesture.duration < 0) {
-                throw new ActionsParseException(
-                    String.format(
-                        "%s key cannot be negative for action item '%s' of action with id '%s'",
-                        ACTION_ITEM_DURATION_KEY, gesture.type, item.id
-                    )
-                );
-            }
+            final long tickEnd = tickStarts[tickIdx + 1];
+            final long duration = durationForTick(item, gesture, tickIdx);
             switch (gesture.type) {
                 case ACTION_ITEM_TYPE_PAUSE:
-                    recordEventParams(tickStart + tickDuration, null);
+                    recordEventParams(tickEnd, null);
                     break;
                 case ACTION_ITEM_TYPE_SCROLL: {
                     final int deltaX = extractWheelDelta(item.id, gesture, gesture.deltaX,
@@ -465,7 +454,7 @@ public class ActionsTokenizer {
                             ACTION_ITEM_DELTA_Y_KEY);
                     final WheelTarget target = extractWheelTarget(item.id, gesture);
                     // The effective duration may be inherited from the tick
-                    final long rawDuration = gesture.duration == null ? tickDuration : gesture.duration;
+                    final long rawDuration = gesture.duration == null ? duration : gesture.duration;
                     if (rawDuration > MAX_WHEEL_SCROLL_DURATION_MS) {
                         throw new ActionsParseException(
                             String.format(
@@ -474,7 +463,6 @@ public class ActionsTokenizer {
                             )
                         );
                     }
-                    final long duration = gesture.duration == null ? tickDuration : alignDuration(gesture.duration);
                     // The scroll is spread over the duration, so it looks like a real wheel rotation
                     final long stepsCount = Math.max(1, duration / EVENT_INJECTION_DELAY_MS);
                     for (long step = 0; step < stepsCount; step++) {
@@ -490,7 +478,7 @@ public class ActionsTokenizer {
                         event.tick = tickIdx;
                         recordEventParams(stepDelta, event);
                     }
-                    recordEventParams(tickStart + tickDuration, null);
+                    recordEventParams(tickEnd, null);
                 }
                 break;
                 default:
@@ -634,7 +622,7 @@ public class ActionsTokenizer {
         }
 
         private void handlePause(W3CGestureModel gesture, int tick) {
-            timeDelta += alignDuration(extractDuration(item, gesture));
+            timeDelta += durationForTick(item, gesture, tick);
             recordEventParams(timeDelta, null);
         }
 
@@ -706,7 +694,7 @@ public class ActionsTokenizer {
         }
 
         private void handlePointerMove(W3CGestureModel gesture, int tick) {
-            long duration = alignDuration(extractDuration(item, gesture));
+            long duration = durationForTick(item, gesture, tick);
             final MotionEvent.PointerCoords previous = position;
             // Moves after an element origin can depend on coordinates resolved at dispatch.
             if (!isViewportOrigin(gesture) && !ACTION_ITEM_ORIGIN_POINTER.equals(gesture.origin)) {

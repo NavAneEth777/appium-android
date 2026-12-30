@@ -49,6 +49,23 @@ npm run test:android
 
 The XPath 2.0 engine lives in the shared [`xpath2-processor`](../xpath2-processor/README.md) package, which is consumed as a [JitPack](https://jitpack.io/#appium/appium-android) artifact (pass `-PxpathLocal` to Gradle, or set `XPATH2_LOCAL=1`, to build it from source instead; the processor needs Gradle 9). The evaluation of an XPath 2.0 query is limited to 10 seconds and 64 MB of estimated memory (the defaults of [`EvaluationLimits`](../xpath2-processor/docs/evaluation-limits.md)), and a query of more than 10,000 characters is refused, as parsing is not covered by the limits; each of these fails with `invalid selector`. The XML document and the matches that are returned are not part of the memory budget, so these are not hard bounds for a whole request. Its own PsychoPath test suite runs with `npm run test:java --workspace @appium/xpath2-processor`.
 
+## Native input recorder tests
+
+The connected E2E task installs ApiDemos 6.2.0. CI runs `InputEventsTest` by default.
+The tests check touch and mouse events, pressure, gesture timing, and the effect of
+replacing the Activity or returning from Home and Settings.
+
+To run just these tests, unlock the test emulator and run this command from the package directory.
+
+```sh
+./gradlew connectedE2eTestDebugAndroidTest \
+  "-Pandroid.testInstrumentationRunnerArguments.class=io.appium.uiautomator2.unittest.test.InputEventsTest"
+```
+
+If Android rejects the installation because the existing ApiDemos build is newer or
+signed with a different key, run `adb uninstall io.appium.android.apis` on the test
+emulator and retry. This removes the app and its data.
+
 ## Releases
 
 Versioned and published by `@appium/releaser` together with the other monorepo packages (Conventional Commits). The version bump syncs `gradle.properties` (`versionName` / `versionCode`); `prepublishOnly` builds and signs the APKs, and the release workflow attaches them to the GitHub release.

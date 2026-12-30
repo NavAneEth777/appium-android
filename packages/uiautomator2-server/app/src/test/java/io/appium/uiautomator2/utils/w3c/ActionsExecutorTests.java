@@ -290,6 +290,20 @@ public class ActionsExecutorTests {
     }
 
     @Test
+    public void validatePressureBeforeInjectingAnyEvents() {
+        for (String action : Arrays.asList(DOWN, move(30), UP)) {
+            for (String pressure : Arrays.asList("-0.01", "1.01", "1e400")) {
+                String invalid = action.replace("}", ",\"pressure\":" + pressure + "}");
+                assertThrows(ActionsParseException.class, () -> perform(finger("a", move(10), DOWN, invalid)));
+                assertTrue(events.isEmpty());
+            }
+        }
+        assertTrue(perform(finger("a", move(10), DOWN,
+                move(20).replace("}", ",\"pressure\":0}"), move(30).replace("}", ",\"pressure\":1}"), UP)));
+        assertEquals(Arrays.asList(1f, 0f, 1f, 1f), pressures);
+    }
+
+    @Test
     public void interpolatedMovesAndReleaseKeepTouchProperties() {
         String drag = "{\"type\":\"pointerMove\",\"duration\":120,\"x\":60,\"y\":20,"
                 + "\"pressure\":0.7,\"size\":0.4}";
