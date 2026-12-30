@@ -200,11 +200,11 @@ export async function setNetworkConnection(this: AndroidDriver, type: number): P
   const shouldChangeWifi = shouldChangeAirplaneMode || shouldEnableWifi !== isWiFiEnabled;
   // When leaving airplane mode, isDataOn() can return a stale true on multi-SIM phones,
   // so always enable data when requested and only check isDataOn() to decide about disabling
-  const shouldChangeDataConnection = shouldEnableAirplaneMode
-    ? false
-    : isAirplaneModeEnabled
+  const shouldChangeDataConnection =
+    !shouldEnableAirplaneMode &&
+    (isAirplaneModeEnabled
       ? shouldEnableDataConnection || (await this.adb.isDataOn())
-      : shouldEnableDataConnection !== ((currentState & DATA_MASK) !== 0);
+      : shouldEnableDataConnection !== ((currentState & DATA_MASK) !== 0));
 
   if (!shouldChangeWifi && !shouldChangeDataConnection) {
     this.log.info('Not changing data connection/Wi-Fi states, since they are already set to expected values');
