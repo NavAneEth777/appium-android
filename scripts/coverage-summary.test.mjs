@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
-import {mkdtemp, readFile, rm} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
 
 import {
+  LCOV_RELATIVE_PATH,
   formatJavaCoverageMarkdown,
   formatMetric,
   formatTsCoverageMarkdown,
   parseJacocoXml,
   parseLcov,
+  reportTsCoverage,
   writeStepSummary,
 } from './coverage-summary.mjs';
 
@@ -41,6 +43,37 @@ await describe('coverage-summary', async () => {
         lines: {covered: 25, total: 30},
         branches: {covered: 8, total: 10},
         functions: {covered: 5, total: 6},
+      });
+    });
+
+    await it('ignores records of compiled build files that duplicate lib sources', () => {
+      const lcov = [
+        'SF:lib/tools/process.ts',
+        'FNF:4',
+        'FNH:4',
+        'LF:10',
+        'LH:10',
+        'BRF:2',
+        'BRH:2',
+        'end_of_record',
+        'SF:build/lib/tools/process.js',
+        'FNF:9',
+        'FNH:1',
+        'LF:100',
+        'LH:6',
+        'BRF:20',
+        'BRH:1',
+        'end_of_record',
+        'SF:./build\\lib\\helpers.js',
+        'LF:50',
+        'LH:1',
+        'end_of_record',
+      ].join('\n');
+
+      assert.deepEqual(parseLcov(lcov), {
+        lines: {covered: 10, total: 10},
+        branches: {covered: 2, total: 2},
+        functions: {covered: 4, total: 4},
       });
     });
 
@@ -118,6 +151,7 @@ await describe('coverage-summary', async () => {
         /\| `io\.appium\.settings` \| 80\.00% \(80\/100\) \| 90\.00% \(45\/50\) \| 75\.00% \(15\/20\) \|/,
       );
       assert.doesNotMatch(md, /\*\*Total\*\*/);
+      assert.match(md, /Only modules loaded by the tests are measured/);
     });
 
     await it('includes aggregated total row for multiple packages', () => {
@@ -157,6 +191,41 @@ await describe('coverage-summary', async () => {
         md,
         /\| `appium-uiautomator2-server` \| 25\.00% \(25\/100\) \| 20\.00% \(10\/50\) \| 25\.00% \(5\/20\) \| 20\.00% \(100\/500\) \|/,
       );
+    });
+  });
+
+  await describe('reportTsCoverage', async () => {
+    await it('reads each package LCOV report into one step summary and skips packages without one', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'coverage-report-'));
+      const summaryFile = join(dir, 'summary.md');
+      const previousSummary = process.env.GITHUB_STEP_SUMMARY;
+      process.env.GITHUB_STEP_SUMMARY = summaryFile;
+      try {
+        const withReport = join(dir, 'with-report');
+        await mkdir(join(withReport, 'coverage'), {recursive: true});
+        await writeFile(
+          join(dir, 'with-report', LCOV_RELATIVE_PATH),
+          ['SF:lib/a.ts', 'FNF:1', 'FNH:1', 'LF:4', 'LH:3', 'BRF:0', 'BRH:0', 'end_of_record'].join('\n'),
+        );
+        await reportTsCoverage(
+          [
+            {dir: withReport, name: 'pkg-a'},
+            {dir: join(dir, 'no-report'), name: 'pkg-b'},
+          ],
+          '### Report',
+        );
+        const summary = await readFile(summaryFile, 'utf8');
+        assert.match(summary, /### Report/);
+        assert.match(summary, /\| `pkg-a` \| 75\.00% \(3\/4\)/);
+        assert.doesNotMatch(summary, /pkg-b/);
+      } finally {
+        if (previousSummary === undefined) {
+          delete process.env.GITHUB_STEP_SUMMARY;
+        } else {
+          process.env.GITHUB_STEP_SUMMARY = previousSummary;
+        }
+        await rm(dir, {recursive: true, force: true});
+      }
     });
   });
 

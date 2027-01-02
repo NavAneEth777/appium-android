@@ -269,8 +269,7 @@ tasks.register<JacocoReport>("jacocoServerDebugUnitTestReport") {
         "**/R.class",
         "**/R$*.class",
         "**/BuildConfig.*",
-        "**/Manifest*.*",
-        "**/*Test*.*"
+        "**/Manifest*.*"
     )
 
     classDirectories.setFrom(

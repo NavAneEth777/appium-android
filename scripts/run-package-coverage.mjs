@@ -4,24 +4,14 @@
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdir, rm} from 'node:fs/promises';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 
-const coverageDir = join(process.cwd(), 'coverage');
-const lcovPath = join(coverageDir, 'lcov.info');
+import {LCOV_RELATIVE_PATH} from './coverage-summary.mjs';
 
-await mkdir(coverageDir, {recursive: true});
+const lcovPath = join(process.cwd(), LCOV_RELATIVE_PATH);
+
+await mkdir(dirname(lcovPath), {recursive: true});
 await rm(lcovPath, {force: true});
-
-const extraArgs = process.argv.slice(2);
-const optionArgs = [];
-const positionalArgs = [];
-for (const arg of extraArgs) {
-  if (arg.startsWith('-')) {
-    optionArgs.push(arg);
-  } else {
-    positionalArgs.push(arg);
-  }
-}
 
 const nodeArgs = [
   '--enable-source-maps',
@@ -32,9 +22,8 @@ const nodeArgs = [
   '--test-reporter-destination=stdout',
   '--test-reporter=lcov',
   `--test-reporter-destination=${lcovPath}`,
-  ...optionArgs,
   '--test',
-  ...positionalArgs,
+  ...process.argv.slice(2),
 ];
 
 const child = spawn(process.execPath, nodeArgs, {stdio: 'inherit'});

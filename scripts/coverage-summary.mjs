@@ -1,10 +1,19 @@
 #!/usr/bin/env node
 /* eslint-disable no-console */
-import {appendFile, readFile} from 'node:fs/promises';
+import {access, appendFile, readFile} from 'node:fs/promises';
+import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+
+/** Location of a package's LCOV report, relative to the package directory. */
+export const LCOV_RELATIVE_PATH = join('coverage', 'lcov.info');
+
+// `mock.module()` facades of compiled `build/` files are reported next to the real `lib/` sources
+// and would be counted a second time as mostly uncovered files.
+const BUILD_OUTPUT_PATH = /(^|[\\/])build[\\/]/;
 
 /**
  * Parse LCOV content produced by `node --experimental-test-coverage --test-reporter=lcov`.
+ * Records for compiled `build/` files are skipped so each source file is counted once.
  *
  * @param {string} content
  * @returns {{lines: {covered: number, total: number}, branches: {covered: number, total: number}, functions: {covered: number, total: number}}}
@@ -16,9 +25,16 @@ export function parseLcov(content) {
     functions: {covered: 0, total: 0},
   };
 
+  let skipRecord = false;
   for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();
-    if (line.startsWith('LF:')) {
+    if (line.startsWith('SF:')) {
+      skipRecord = BUILD_OUTPUT_PATH.test(line.slice(3));
+    } else if (line === 'end_of_record') {
+      skipRecord = false;
+    } else if (skipRecord) {
+      continue;
+    } else if (line.startsWith('LF:')) {
       totals.lines.total += Number.parseInt(line.slice(3), 10) || 0;
     } else if (line.startsWith('LH:')) {
       totals.lines.covered += Number.parseInt(line.slice(3), 10) || 0;
@@ -121,7 +137,34 @@ export function formatTsCoverageMarkdown(entries, heading = '### TypeScript Unit
     );
   }
 
+  rows.push('', '_Only modules loaded by the tests are measured; a `lib` file that nothing imports is not listed._');
+
   return `${rows.join('\n')}\n`;
+}
+
+/**
+ * Read each package's LCOV report, then print and publish one TypeScript coverage summary.
+ *
+ * @param {Array<{dir: string, name: string}>} packages
+ * @param {string} heading
+ */
+export async function reportTsCoverage(packages, heading) {
+  const entries = [];
+  for (const pkg of packages) {
+    const lcovPath = join(pkg.dir, LCOV_RELATIVE_PATH);
+    try {
+      await access(lcovPath);
+    } catch {
+      continue;
+    }
+    entries.push({name: pkg.name, ...parseLcov(await readFile(lcovPath, 'utf8'))});
+  }
+  if (entries.length === 0) {
+    return;
+  }
+  const markdown = formatTsCoverageMarkdown(entries, heading);
+  console.log(`\n${markdown}`);
+  await writeStepSummary(markdown);
 }
 
 /**
